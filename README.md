@@ -15,8 +15,9 @@ features on top of it. ULTRAKILL itself is by Arsi "Hakita" Patala and New Blood
 **This repository contains no game.** You need your own copy of ULTRAKILL and the port. Unofficial: not
 affiliated with New Blood Interactive or the port's author. Please support the developers.
 
-> **The no-PC install is new and has not been run on any device yet.** It builds cleanly and its font step was
-> checked against the port's APK on a PC. Treat it as a test release, and please report what happens.
+> **The no-PC install is new.** It has run on one AYN Thor, with the game patched from a PC. LemonLoader's
+> on-device installer has not been tried with it yet. Treat it as a test release, and please report what happens.
+
 ## What you get
 - Bottom screen: whole-level map, radar with a different marker per enemy tier, health, stamina, speed, weapon
 - Loading animations (plus the boot video with the PC build), a spinning pentagram while loading and on the scoreboard
@@ -24,6 +25,8 @@ affiliated with New Blood Interactive or the port's author. Please support the d
   and up/down look speed
 - Aim assist that turns the camera smoothly toward enemies instead of locking the guns on (it narrows the game's
   own auto-aim), plus punch assist
+- Below 80% on the aim slider the help gets looser: the first lock can land off the mark and the view trails
+  moving enemies. At 80% and above it follows exactly
 - Full-resolution picture while using in-level computers and on the scoreboard, so the small text is readable
 - The top face button (X on the Thor) swaps weapons; hold it for the weapon wheel
 - Orange menu theme, on-screen touch buttons hidden
@@ -66,7 +69,7 @@ debugging on the Thor. Run in PowerShell from this folder.
   open it again.
 - Log file: `/sdcard/MelonLoader/com.aarongamingdev.ULTRAKILLF/MelonLoader/Latest.log`
 ## Status and known limits
-- The features run on the author's Thor with the PC build. A fresh install has not been tried either way.
+- The features run on the author's Thor with the PC build. The on-device patching step has not been tried.
 - Aim assist feel and the automatic sharp picture at computers and the scoreboard still want more play testing.
 - The map is flat: stacked floors merge into one shape. Sand and water are left out.
 - Variation switching is no longer on the controller, because the top button now swaps weapons.

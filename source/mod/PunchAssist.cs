@@ -24,6 +24,14 @@ namespace ThorCompanion
         const float ManualBoost = 2.5f;   // how much faster it goes while you turn toward the target yourself
         const float Stick = 0.8f;         // metres of preference for the current target, so it does not flit about
 
+        // Below this slider setting the help gets looser: the first lock lands off the mark and drifts in, the view
+        // trails a moving target, and the game's own auto-aim narrows further. At or above it, none of that.
+        const float Exact = 0.8f;
+        const float MissDegrees = 7f;     // how far off a first lock can land at the very bottom of the slider
+
+        static readonly System.Random random = new System.Random();
+        static float missYaw, missPitch, lockedAt;
+        static Vector3 trail;             // where the turn believes the target is
         static float punchUntil, lastYaw, lastPitch, engaged;
         static int lockedId;              // the target the turn is building on
         static int droppedId;             // one the player turned away from, left alone for a moment
@@ -103,6 +111,19 @@ namespace ThorCompanion
             return best != float.MaxValue;
         }
 
+        // "point" swung by the given angles as seen from the eye; "top" moves up or down with it.
+        static Vector3 Offset(Vector3 eye, Vector3 point, float yaw, float pitch, ref float top)
+        {
+            var line = point - eye;
+            float length = line.magnitude;
+            float heading = (Heading(line.normalized) + yaw) * MathF.PI / 180f;
+            float height = (Elevation(line.normalized) + pitch) * MathF.PI / 180f;
+            var moved = eye + new Vector3(MathF.Sin(heading) * MathF.Cos(height), MathF.Sin(height),
+                                          MathF.Cos(heading) * MathF.Cos(height)) * length;
+            top += moved.y - point.y;
+            return moved;
+        }
+
         static float Heading(Vector3 v) => MathF.Atan2(v.x, v.z) * 180f / MathF.PI;
         static float Elevation(Vector3 v) => MathF.Asin(Mathf.Clamp(v.y, -1f, 1f)) * 180f / MathF.PI;
 
@@ -113,7 +134,10 @@ namespace ThorCompanion
             var targeter = CameraFrustumTargeter.Instance;
             if (targeter == null) return;
             if (targeter.maxHorAim != ourLock) gameLock = targeter.maxHorAim; // the game (re)set it
-            ourLock = gameLock * Mathf.Clamp01(strength * 0.6f);
+            float loose = Looseness(strength);
+            // Shots are not helped at all while a loose first lock is still finding its mark.
+            bool settling = lockedId != 0 && Time.time - lockedAt < loose * 0.8f;
+            ourLock = settling ? 0f : gameLock * Mathf.Clamp01(strength * 0.6f) * (1f - loose);
             targeter.maxHorAim = ourLock;
             var cam = CameraController.Instance;
             if (checkedOnce || cam == null || cam.cam == null) return;
@@ -122,6 +146,9 @@ namespace ThorCompanion
             MelonLoader.MelonLogger.Msg($"Aim: game lock width {gameLock} narrowed to {ourLock}; wall ahead: " +
                                         Physics.Raycast(eye.position, eye.forward, 100f, Walls));
         }
+
+        // 0 from "Exact" upward, rising to 1 as the slider goes to nothing.
+        static float Looseness(float strength) => Mathf.Clamp01((Exact - strength) / Exact);
 
         public static void Update()
         {
@@ -149,7 +176,25 @@ namespace ThorCompanion
                     lockedId = 0;
                     return;
                 }
-                if (id != lockedId) { lockedId = id; engaged = 0f; } // a new target: start again from a standstill
+                float loose = Looseness(strength);
+                if (id != lockedId) // a new target: start again from a standstill, a little off the mark
+                {
+                    lockedId = id;
+                    engaged = 0f;
+                    lockedAt = Time.time;
+                    trail = point;
+                    float around = (float)random.NextDouble() * 2f * MathF.PI;
+                    float far = MissDegrees * loose * (0.5f + 0.5f * (float)random.NextDouble());
+                    missYaw = MathF.Cos(around) * far;
+                    missPitch = MathF.Sin(around) * far;
+                }
+                // The lower the setting, the lazier the follow and the longer the miss takes to close.
+                trail = loose <= 0f ? point : Vector3.Lerp(trail, point, 1f - MathF.Exp(-Mathf.Lerp(12f, 2.5f, loose) * dt));
+                float fade = MathF.Exp(-Mathf.Lerp(4f, 0.8f, loose) * dt);
+                missYaw *= fade;
+                missPitch *= fade;
+                top += trail.y - point.y;
+                point = loose <= 0f ? point : Offset(eye, trail, missYaw, missPitch, ref top);
                 // How fast the player is turning toward the target (negative: away), in degrees per second.
                 var to = (point - eye).normalized;
                 var now = cc.cam.transform.forward;
