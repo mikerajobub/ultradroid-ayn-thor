@@ -61,6 +61,7 @@ namespace ThorCompanion
             SharpText.Update(LoggerInstance);
             PunchAssist.Update();
             WeaponButton.Update(LoggerInstance);
+            WheelControl.Update(LoggerInstance);
             RecolorSelected();
             if (udp == null || Time.unscaledTime < nextSend) return;
             nextSend = Time.unscaledTime + 1f / SendHz;

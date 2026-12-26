@@ -1,5 +1,5 @@
 // The controller's top button (X on the Thor, Y on an Xbox pad) swaps to the last weapon on a tap and opens the
-// weapon wheel when held. The game ships it as "next variation", so that binding is switched off.
+// weapon wheel when held or double pressed (WheelControl). The left stick can choose from the wheel too. The game ships it as "next variation", so that binding is switched off.
 using System;
 using Il2Cpp;
 using MelonLoader;
@@ -32,9 +32,10 @@ namespace ThorCompanion
                 if (enabled) map.Disable(); // bindings cannot change while a map is listening
                 InputActionSetupExtensions.AddBinding(action, Path, null, null, "Gamepad");
                 InputActionRebindingExtensions.ApplyBindingOverride(input.NextVariation.Action, "", null, Path);
+                InputActionSetupExtensions.AddBinding(input.WheelLook.Action, "<Gamepad>/leftStick", null, null, "Gamepad");
                 if (enabled) map.Enable();
                 done = action.Pointer;
-                log.Msg("Top button now swaps weapons (hold for the wheel)");
+                log.Msg("Top button now swaps weapons (hold or double press for the wheel, either stick selects)");
             }
             catch (Exception e)
             {

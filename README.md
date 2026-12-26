@@ -30,7 +30,8 @@ affiliated with New Blood Interactive or the port's author. Please support the d
 - The aim help never pulls through walls, stays with its target (a quarter second before switching unless it
   dies), and marks it with three closing points. It is gentler during the chainsaw and jackhammer melee attacks
 - Full-resolution picture while using in-level computers and on the scoreboard, so the small text is readable
-- The top face button (X on the Thor) swaps weapons; hold it for the weapon wheel
+- The top face button (X on the Thor) swaps weapons; hold it for the weapon wheel, or double press to keep the wheel open.
+  Either stick chooses; with the wheel held open, push toward a weapon and let go
 - Orange menu theme, on-screen touch buttons hidden
 
 ## Install on the Thor (no PC)
