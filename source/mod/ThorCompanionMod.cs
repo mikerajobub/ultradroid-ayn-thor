@@ -42,6 +42,7 @@ namespace ThorCompanion
             udp = new UdpClient();
             udp.Connect("127.0.0.1", 47800);
             link = new ThorLink(LoggerInstance);
+            Companion.Start(LoggerInstance); // before anything looks for the bottom screen
             ScreenCurtain.Close(LoggerInstance);
         }
 

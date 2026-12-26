@@ -56,7 +56,8 @@ namespace ThorCompanion
             var loader = Held(held, JNI.CallObjectMethod<JObject>(app,
                 JNI.GetMethodID(appClass, "getClassLoader", "()Ljava/lang/ClassLoader;")));
             var loadClass = JNI.GetMethodID(Held(held, JNI.GetObjectClass(loader)), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
-            var link = Held(held, JNI.CallObjectMethod<JClass>(loader, loadClass,
+            // Companion loaded from the Mods folder: its classes are in that loader instead of the app's.
+            var link = Held(held, JNI.CallObjectMethod<JClass>(Companion.Loader ?? loader, loadClass,
                 new JValue(Held(held, JNI.NewString("dev.thorcompanion.GameLink")))));
             var screen = Held(held, JNI.GetStaticObjectField<JObject>(link,
                 JNI.GetStaticFieldID(link, "shown", "Ldev/thorcompanion/BottomPresentation;")));

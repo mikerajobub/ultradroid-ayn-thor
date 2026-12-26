@@ -218,6 +218,22 @@ namespace ThorCompanion
             shader = JNI.NewGlobalRef<JObject>(made);
         }
 
+        // The font copied next to the mod, else the one built into the APK, else none (the system's).
+        static JObject HudFont()
+        {
+            const string typeface = "android/graphics/Typeface";
+            if (File.Exists(Companion.FontPath))
+                return java.Static(typeface, "createFromFile", "(Ljava/lang/String;)Landroid/graphics/Typeface;",
+                    new JValue(java.Text(Companion.FontPath)));
+            if (Companion.Loader != null) return null;
+            var app = java.Static("android/app/ActivityThread", "currentApplication", "()Landroid/app/Application;");
+            var assets = java.Keep(JNI.CallObjectMethod<JObject>(app,
+                Java.Method("android/content/Context", "getAssets", "()Landroid/content/res/AssetManager;")));
+            return java.Static(typeface, "createFromAsset",
+                "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/graphics/Typeface;",
+                new JValue(assets), new JValue(java.Text("vcr_osd_mono.ttf")));
+        }
+
         static JObject Art(ref JObject cache, string file)
         {
             if (cache == null && File.Exists(BootVideo.Folder + "/" + file))
@@ -263,14 +279,10 @@ namespace ThorCompanion
             }
             else if (stage == "unity" || stage == "load")
             {
-                var faces = java.Static("android/app/ActivityThread", "currentApplication", "()Landroid/app/Application;");
-                var assets = java.Keep(JNI.CallObjectMethod<JObject>(faces,
-                    Java.Method("android/content/Context", "getAssets", "()Landroid/content/res/AssetManager;")));
-                var font = java.Static("android/graphics/Typeface", "createFromAsset",
-                    "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/graphics/Typeface;",
-                    new JValue(assets), new JValue(java.Text("vcr_osd_mono.ttf")));
-                java.Keep(JNI.CallObjectMethod<JObject>(pen,
-                    Java.Method(paintType, "setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;"), new JValue(font)));
+                var font = HudFont();
+                if (font != null)
+                    java.Keep(JNI.CallObjectMethod<JObject>(pen,
+                        Java.Method(paintType, "setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;"), new JValue(font)));
                 JNI.CallVoidMethod(pen, Java.Method(paintType, "setTextAlign", "(Landroid/graphics/Paint$Align;)V"),
                     new JValue(java.Constant("android/graphics/Paint$Align", "CENTER")));
                 JNI.CallVoidMethod(pen, Java.Method(paintType, "setColor", "(I)V"), new JValue(unchecked((int)0xFFFFFFFF)));

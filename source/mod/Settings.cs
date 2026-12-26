@@ -48,17 +48,7 @@ namespace ThorCompanion
         {
             var file = Path.Combine(MelonLoader.Utils.MelonEnvironment.ModsDirectory, "thorpanel.dex");
             if (!File.Exists(file)) { failed = true; log.Warning("thorpanel.dex is missing: no sliders"); return false; }
-            // Loaded from memory: newer Android refuses to run code straight from a writable file.
-            var app = java.Static("android/app/ActivityThread", "currentApplication", "()Landroid/app/Application;");
-            var parent = java.Keep(JNI.CallObjectMethod<JObject>(app,
-                Java.Method("android/content/Context", "getClassLoader", "()Ljava/lang/ClassLoader;")));
-            var source = java.New("java/io/File", "(Ljava/lang/String;)V", new JValue(java.Text(file)));
-            var path = java.Keep(JNI.CallObjectMethod<JObject>(source,
-                Java.Method("java/io/File", "toPath", "()Ljava/nio/file/Path;")));
-            var bytes = java.Static("java/nio/file/Files", "readAllBytes", "(Ljava/nio/file/Path;)[B", new JValue(path));
-            var buffer = java.Static("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", new JValue(bytes));
-            var loader = java.New("dalvik/system/InMemoryDexClassLoader",
-                "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V", new JValue(buffer), new JValue(parent));
+            var loader = Companion.Load(java, file);
             var loaded = JNI.CallObjectMethod<JClass>(loader,
                 Java.Method("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
                 new JValue(java.Text("thorpanel.ThorPanel")));

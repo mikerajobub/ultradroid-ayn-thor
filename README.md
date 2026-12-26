@@ -12,13 +12,14 @@ features on top of it. ULTRAKILL itself is by Arsi "Hakita" Patala and New Blood
 | Game | the `ultrakill-v8c2.apk` port, package `com.aarongamingdev.ULTRAKILLF` |
 | Loader | LemonLoader 0.6.5.1 |
 
-**This repository contains no game.** You need your own copy of ULTRAKILL and the port. The build script takes
-what it needs (HUD font, boot video) from your copy. Unofficial: not affiliated with New Blood Interactive or the
-port's author. Please support the developers.
+**This repository contains no game.** You need your own copy of ULTRAKILL and the port. Unofficial: not
+affiliated with New Blood Interactive or the port's author. Please support the developers.
 
+> **The no-PC install is new and has not been run on any device yet.** It builds cleanly and its font step was
+> checked against the port's APK on a PC. Treat it as a test release, and please report what happens.
 ## What you get
 - Bottom screen: whole-level map, radar with a different marker per enemy tier, health, stamina, speed, weapon
-- Boot and loading animations, a spinning pentagram while loading and on the scoreboard
+- Loading animations (plus the boot video with the PC build), a spinning pentagram while loading and on the scoreboard
 - **SETTINGS** on the bottom screen (while paused or in a menu): aim assist strength, and separate left/right
   and up/down look speed
 - Aim assist that turns the camera smoothly toward enemies instead of locking the guns on (it narrows the game's
@@ -27,32 +28,45 @@ port's author. Please support the developers.
 - The top face button (X on the Thor) swaps weapons; hold it for the weapon wheel
 - Orange menu theme, on-screen touch buttons hidden
 
-## You need (Windows PC)
-- JDK 17
-- Android SDK with build-tools 36.0.0 and platform-tools
-- Python 3, then `pip install UnityPy Pillow av`
-- `lemoninstaller-win-x64.zip` from https://github.com/LemonLoader/MelonLoader/releases (0.6.5.1)
-- USB debugging enabled on the Thor
+## Install on the Thor (no PC)
+**Back up your saves first.** Patching erases the game's data.
 
-## Install
-**Back up your saves first.** Installing over a different signature, and patching, both erase the game's data.
+You need your copy of the port installed, an internet connection for the first start, and two downloads:
 
-Run these in PowerShell from this folder. If scripts are blocked: `Set-ExecutionPolicy -Scope Process Bypass`.
+- `com.lavagang.melonloader.installer.apk` from
+  [LemonLoader 0.6.5.1](https://github.com/LemonLoader/MelonLoader/releases/tag/0.6.5.1)
+- `thor-mods.zip` from [this repository's releases](../../releases)
+
+1. Install and open the LemonLoader installer, pick ULTRAKILL and patch it.
+2. Launch the game once. Allow the file permission it asks for and wait at the menu; the first start is slow.
+   If it closes, open it again.
+3. Close the game. With a file manager, unzip `thor-mods.zip` into
+   `/sdcard/MelonLoader/com.aarongamingdev.ULTRAKILLF/Mods/` (the `.dll`, the two `.dex` files and the `floors`
+   folder go directly inside `Mods`).
+4. Launch the game again. The bottom screen should light up.
+
+Compared with the PC build, this has no boot video or startup warning pictures, and no separate companion
+settings screen. The HUD font is copied from your installed game on first start.
+
+## Install with a PC (the older way)
+Includes the boot video. Do not add `companion.dex` to `Mods` with this build.
+
+You need JDK 17, the Android SDK (build-tools 36.0.0 and platform-tools), Python 3 with
+`pip install UnityPy Pillow av`, `lemoninstaller-win-x64.zip` from the same LemonLoader release, and USB
+debugging on the Thor. Run in PowerShell from this folder.
 
 1. Build your APK: `.\build.ps1 -GameApk C:\path\ultrakill-v8c2.apk`
 2. `adb uninstall com.aarongamingdev.ULTRAKILLF`, then `adb install dist\ultradroid-dual-screen.apk`
 3. Run the LemonLoader installer, pick ULTRAKILL and patch it.
-4. Launch the game once and wait at the menu. The first start is slow.
+4. Launch the game once and wait at the menu.
 5. `.\install-mods.ps1`, then launch the game again.
-6. `adb shell pm grant com.aarongamingdev.ULTRAKILLF android.permission.WRITE_SECURE_SETTINGS`
 
 ## If something is wrong
-- A smooth pentagram instead of a pixelated one, or no map in a level: the mod did not load. Close the game and
+- A smooth pentagram instead of a pixelated one, a blank bottom screen, or no map in a level: close the game and
   open it again.
 - Log file: `/sdcard/MelonLoader/com.aarongamingdev.ULTRAKILLF/MelonLoader/Latest.log`
-
 ## Status and known limits
-- The features run on the author's Thor. A fresh install following the steps above has not been tried yet.
+- The features run on the author's Thor with the PC build. A fresh install has not been tried either way.
 - Aim assist feel and the automatic sharp picture at computers and the scoreboard still want more play testing.
 - The map is flat: stacked floors merge into one shape. Sand and water are left out.
 - Variation switching is no longer on the controller, because the top button now swaps weapons.
@@ -62,7 +76,7 @@ Run these in PowerShell from this folder. If scripts are blocked: `Set-Execution
 | Folder | Contents |
 |---|---|
 | `build.ps1`, `install-mods.ps1`, `tools/` | build your APK and copy the mod |
-| `device/` | the built mod, slider panel and level map layouts (outlines generated from the game's level files) |
+| `device/` | the built mod, companion code, slider panel and level map layouts (outlines generated from the game's level files) |
 | `app/`, `mod/`, `third_party/` | built companion app, script and Frida Gadget merged into your APK |
 | `source/` | source of the mod, companion app and script (building the mod needs reference DLLs from your own game) |
 
