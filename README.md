@@ -3,6 +3,9 @@
 **Made for the AYN Thor.** Puts a live radar, level map, HUD and settings on the Thor's bottom screen while
 ULTRADROID (the unofficial Android port of ULTRAKILL) runs on the top screen.
 
+**Based on ULTRADROID by Jamie8945.** The Android port is their work; this kit only adds the second-screen
+features on top of it. ULTRAKILL itself is by Arsi "Hakita" Patala and New Blood Interactive.
+
 | | |
 |---|---|
 | Device | **AYN Thor** (the only device it has been run on; other dual-screen handhelds are untested) |
