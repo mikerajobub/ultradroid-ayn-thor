@@ -72,6 +72,9 @@ namespace ThorCompanion
             }
         }
 
+        // After the camera has moved, so the marker does not trail behind it.
+        public override void OnLateUpdate() => TargetMarker.Update(LoggerInstance);
+
         public override void OnDeinitializeMelon() { udp?.Close(); link?.Stop(); }
 
         // Menus that build or restyle their buttons after OnEnable (level select) are caught when focused.

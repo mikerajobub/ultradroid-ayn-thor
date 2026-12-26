@@ -27,6 +27,8 @@ affiliated with New Blood Interactive or the port's author. Please support the d
   own auto-aim), plus punch assist
 - Below 80% on the aim slider the help gets looser: the first lock can land off the mark and the view trails
   moving enemies. At 80% and above it follows exactly
+- The aim help never pulls through walls, stays with its target (a quarter second before switching unless it
+  dies), and marks it with three closing points. It is gentler during the chainsaw and jackhammer melee attacks
 - Full-resolution picture while using in-level computers and on the scoreboard, so the small text is readable
 - The top face button (X on the Thor) swaps weapons; hold it for the weapon wheel
 - Orange menu theme, on-screen touch buttons hidden

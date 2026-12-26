@@ -29,6 +29,20 @@ namespace ThorCompanion
         const float Exact = 0.8f;
         const float MissDegrees = 7f;     // how far off a first lock can land at the very bottom of the slider
 
+        const float MeleePull = 0.5f;     // share of the normal camera turn during a weapon's melee attack
+        const float HoldCone = 45f;      // the current target is kept a little past where a new one would be picked up
+        const float SwitchDelay = 0.25f;  // seconds before the turn moves to another target, unless this one died
+
+        static EnemyIdentifier locked;    // the enemy behind lockedId, to tell "killed" from "out of sight"
+        static float waited;              // how long another target has been the better one
+        static float blockedUntil;        // no new target before this, after losing a living one
+        static bool melee;
+
+        // The target's true position while the pull is on it, for the marker.
+        public static bool HasTarget;
+        public static Vector3 TargetPoint;
+        public static float TargetDistance;
+
         static readonly System.Random random = new System.Random();
         static float missYaw, missPitch, lockedAt;
         static Vector3 trail;             // where the turn believes the target is
@@ -63,6 +77,7 @@ namespace ThorCompanion
             var eye = cc.cam.transform.position;
             var forward = cc.cam.transform.forward;
 
+            if (!shots) kept = false;
             float best = float.MaxValue;
             Vector3 chosen = default;
             float chosenDistance = 0f, chosenTop = 0f;
@@ -71,12 +86,14 @@ namespace ThorCompanion
             {
                 if (far > range) return;
                 float angle = Vector3.Angle(forward, centre - eye);
-                if (angle > cone) return;
+                bool held = !shots && who == lockedId;
+                if (angle > (held ? HoldCone : cone)) return;
                 if (!shots)
                 {
                     if (who == droppedId && Time.time < droppedUntil) return;
-                    var sight = centre - eye;
-                    if (Physics.Raycast(eye, sight.normalized, sight.magnitude - 0.5f, Walls)) return;
+                    if (Blocked(eye, centre)) return; // never through walls
+                    if (held) { kept = true; keptPoint = centre; keptTop = high; keptDistance = far; }
+                    if (angle > cone) return;
                 }
                 float score = far + angle * (shots ? 1f / 30f : 0.5f); // turning help follows the eye, punches the reach // nearest first, preferring what is already in view
                 if (!shots && who == lockedId) score -= Stick; // the pull only; a punch takes what is nearest
@@ -124,6 +141,70 @@ namespace ThorCompanion
             return moved;
         }
 
+        static bool kept;                 // the current target is still alive, in view and in the open
+        static Vector3 keptPoint;
+        static float keptTop, keptDistance;
+
+        static bool Blocked(Vector3 eye, Vector3 centre)
+        {
+            var sight = centre - eye;
+            return Physics.Raycast(eye, sight.normalized, sight.magnitude - 0.5f,
+                                   Walls | (int)LayerMaskDefaults.Get(LMD.Environment));
+        }
+
+        // Whether a weapon's melee attack is being used: the sawed-on shotgun's chainsaw held out on alt fire, or
+        // the jackhammer's swing. The camera turns more gently then; the same weapons' other shots are helped as usual.
+        static bool Swinging()
+        {
+            var gun = GunControl.Instance;
+            var weapon = gun != null && !gun.noWeapons ? gun.currentWeapon : null;
+            var input = InputManager.Instance;
+            var buttons = input != null ? input.InputSource : null;
+            if (weapon == null || buttons == null) return false;
+            var hammer = weapon.GetComponentInChildren<ShotgunHammer>();
+            if (hammer != null) return buttons.Fire1.IsPressed || hammer.chargingSwing;
+            var shotgun = weapon.GetComponentInChildren<Shotgun>();
+            return shotgun != null && shotgun.variation == 2 && buttons.Fire2.IsPressed;
+        }
+
+        static void Release()
+        {
+            lockedId = 0;
+            locked = null;
+            waited = 0f;
+        }
+
+        // Which target the pull is on this frame. It stays with one until another has been the better choice for a
+        // moment; a kill frees it at once, losing a living one (wall, out of view) makes it wait.
+        static bool Choose(float dt, out Vector3 point, out float top, out float distance, out int id)
+        {
+            if (lockedId != 0 && (locked == null || locked.dead)) Release();
+            bool found = Find(ViewCone, Reach, false, out point, out top, out distance, out id);
+            if (lockedId != 0)
+            {
+                if (!kept)
+                {
+                    Release();
+                    blockedUntil = Time.time + SwitchDelay;
+                    return false;
+                }
+                waited = found && id != lockedId ? waited + dt : 0f;
+                if (waited >= SwitchDelay) return true;
+                point = keptPoint; top = keptTop; distance = keptDistance; id = lockedId;
+                return true;
+            }
+            return found && Time.time >= blockedUntil;
+        }
+
+        static EnemyIdentifier Enemy(int id)
+        {
+            var tracker = EnemyTracker.Instance;
+            var enemies = tracker != null ? tracker.GetCurrentEnemies() : null;
+            for (int i = 0; enemies != null && i < enemies.Count; i++)
+                if (enemies[i] != null && enemies[i].GetInstanceID() == id) return enemies[i];
+            return null;
+        }
+
         static float Heading(Vector3 v) => MathF.Atan2(v.x, v.z) * 180f / MathF.PI;
         static float Elevation(Vector3 v) => MathF.Asin(Mathf.Clamp(v.y, -1f, 1f)) * 180f / MathF.PI;
 
@@ -152,11 +233,13 @@ namespace ThorCompanion
 
         public static void Update()
         {
+            HasTarget = false;
+            melee = Swinging();
             NarrowGameLock(Settings.Aim);
             var cc = CameraController.Instance;
             float dt = Time.deltaTime;
             float strength = Settings.Aim;   // 1 is the full pull; the slider starts well below it
-            if (cc == null || cc.cam == null || !cc.activated || dt <= 0f || strength <= 0f) { punchUntil = 0f; lockedId = 0; return; }
+            if (cc == null || cc.cam == null || !cc.activated || dt <= 0f || strength <= 0f) { punchUntil = 0f; Release(); return; }
 
             // rotationY is yaw; rotationX is pitch, positive looking up. What changed since our last
             // write is the player's own aiming.
@@ -171,15 +254,16 @@ namespace ThorCompanion
             float limit = MaxSpeed * strength * dt, share = 1f - MathF.Exp(-Sharpness * strength * dt);
             if (!punching)
             {
-                if (!Find(ViewCone, Reach, false, out point, out top, out float distance, out int id))
-                {
-                    lockedId = 0;
-                    return;
-                }
+                if (!Choose(dt, out point, out top, out float distance, out int id)) return;
+                HasTarget = true;
+                TargetPoint = point;
+                TargetDistance = distance;
                 float loose = Looseness(strength);
                 if (id != lockedId) // a new target: start again from a standstill, a little off the mark
                 {
                     lockedId = id;
+                    locked = Enemy(id);
+                    waited = 0f;
                     engaged = 0f;
                     lockedAt = Time.time;
                     trail = point;
@@ -201,7 +285,11 @@ namespace ThorCompanion
                 float offYaw = Mathf.DeltaAngle(Heading(now), Heading(to)), offPitch = Elevation(to) - Elevation(now);
                 float off = MathF.Sqrt(offYaw * offYaw + offPitch * offPitch);
                 float toward = off > 1f ? (turnedYaw * offYaw + turnedPitch * offPitch) / off / dt : 0f;
-                if (toward < -90f) { droppedId = id; droppedUntil = Time.time + 0.6f; lockedId = 0; return; }
+                if (toward < -90f)
+                {
+                    droppedId = id; droppedUntil = Time.time + 0.6f; blockedUntil = Time.time + SwitchDelay;
+                    Release(); HasTarget = false; return;
+                }
                 float boost = 1f + ManualBoost * Mathf.Clamp01((toward - 15f) / 105f);
                 float free = 1f - Mathf.Clamp01((-toward - 30f) / 60f); // turning away is never fought
                 engaged += dt * boost;
@@ -209,8 +297,9 @@ namespace ThorCompanion
                 build = build * build * (3f - 2f * build);
                 float inner = MathF.Atan(0.7f / MathF.Max(distance, 2f)) * 180f / MathF.PI;
                 float near = Mathf.Clamp01((off - inner * 0.5f) / (inner * 2f)); // eases off on arrival
-                limit = TurnSpeed * strength * near * free * build * boost * dt;
-                share = 1f - MathF.Exp(-7f * build * boost * dt);
+                float pull = melee ? MeleePull : 1f;
+                limit = TurnSpeed * strength * near * free * build * boost * pull * dt;
+                share = 1f - MathF.Exp(-7f * build * boost * pull * dt);
             }
             var aim = (point - eye).normalized;
             var forward = cc.cam.transform.forward;
