@@ -10,7 +10,10 @@ namespace ThorCompanion
 {
     static class SharpText
     {
-        static float next, sharpValue;
+        // The computer stops counting as in use whenever you look or step slightly off it, so stay sharp for a
+        // moment after that; otherwise the picture flickers between the two sizes.
+        const float HoldSeconds = 1.5f;
+        static float next, sharpValue, lastRead;
         static bool sharp, failed;
 
         public static void Update(MelonLogger.Instance log)
@@ -22,6 +25,7 @@ namespace ThorCompanion
                 var picture = PostProcessV2_Handler.Instance;
                 if (picture == null) { sharp = false; return; }
                 bool wanted = Reading();
+                if (wanted) lastRead = Time.unscaledTime;
                 // Also re-applied if the game puts its own value back while the screen is still being read.
                 if (wanted && (!sharp || picture.downscaleResolution != sharpValue))
                 {
@@ -31,7 +35,7 @@ namespace ThorCompanion
                     sharp = true;
                     log.Msg($"Sharp text on: picture size {before} -> {sharpValue}");
                 }
-                else if (!wanted && sharp)
+                else if (!wanted && sharp && Time.unscaledTime - lastRead >= HoldSeconds)
                 {
                     picture.SetPixelization(PrefsManager.Instance.GetInt("pixelization", 0));
                     sharp = false;
