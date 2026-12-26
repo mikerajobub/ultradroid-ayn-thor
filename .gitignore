@@ -1,0 +1,10 @@
+# made by build.ps1 from your own copy of the game: never commit these
+dist/
+app/src/
+device/splash/
+*.keystore
+*.idsig
+__pycache__/
+bin/
+obj/
+source/mod/lib/
