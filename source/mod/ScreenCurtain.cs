@@ -21,7 +21,7 @@ namespace ThorCompanion
         static readonly Java java = new Java();
         // Kept between passes: the view's own shading, and our picture with the shader that shows it.
         static JObject shading, picture, shader, warning, warningRed, scratch;
-        static float openedAt = -1f, nextCheck;
+        static float openedAt = -1f, nextCheck, arrivedAt = -1f;
         static bool closed, failed, hadControl, booted;
         static string scene = "", drawn = "";
         static IntroViolenceScreen intro;
@@ -29,7 +29,11 @@ namespace ThorCompanion
         // Level start: the pentagram winds up while the telemetry is held back, then the minimap assembles.
         const float WindUp = 1f;       // seconds of spinning faster
         const float MapWait = 4f;      // how much longer to keep spinning if the level map is not ready
-        const float Idle = 14f, Fast = 900f; // degrees per second
+        public const float Idle = 14f;       // degrees per second
+        const float Fast = 900f;
+        const float SlowDown = 0.8f;  // seconds to settle after the menu's wind-up
+        static float nextSpin;
+        public static bool Covered => closed;
         static float deployAt = -1f, nextFrame;
         static bool inLevel;
         public static bool Holding => deployAt >= 0f;
@@ -90,8 +94,12 @@ namespace ThorCompanion
                 // While covered, redraw as soon as what the game shows changes.
                 var want = busy ? Stage() : drawn;
                 if (busy && want != drawn) nextCheck = 0f;
-                if (busy) openedAt = -1f;
-                else if (closed && openedAt < 0f) openedAt = now + (inLevel ? 0f : Delay);
+                if (busy) openedAt = arrivedAt = -1f;
+                else if (closed && openedAt < 0f)
+                {
+                    openedAt = now + (inLevel ? 0f : Delay);
+                    arrivedAt = inLevel ? -1f : openedAt; // the menu gets the same wind-up as a level
+                }
 
                 if (Holding && now - deployAt >= WindUp && (mapReady || now - deployAt >= WindUp + MapWait))
                 {
@@ -110,7 +118,12 @@ namespace ThorCompanion
 
                 var nm = NewMovement.Instance;
                 bool mapShowing = inLevel && !HideMap && !closed && nm != null && nm.activated && !nm.dead && Time.timeScale > 0.01f;
-                if (mapShowing || now < nextFrame) return;
+                if (mapShowing)
+                {
+                    if (now >= nextSpin) { nextSpin = now + 1f / 20f; RadarStyle.Spin(log); } // the faded one behind the map
+                    return;
+                }
+                if (now < nextFrame) return;
                 nextFrame = now + 1f / 30f;
                 Star(now);
             }
@@ -123,19 +136,23 @@ namespace ThorCompanion
         {
             if (booted) return "load";
             var name = SceneManager.GetActiveScene().name ?? "";
-            if (name != "Intro") return name.Length == 0 || name == "Bootstrap" ? "unity" : "black";
+            if (name.Length == 0 || name == "Bootstrap") return "unity";
+            if (!string.IsNullOrEmpty(SceneHelper.PendingScene)) return "load"; // the game's own loading screen is up
+            if (name != "Intro") return "black";
             if (intro == null) intro = UnityEngine.Object.FindObjectOfType<IntroViolenceScreen>();
             if (intro == null) return "black";
             var loading = intro.loadingScreen;
 
             // The loading screen appears and stalls the game in one frame, so go by the final fade that leads to it.
-            if (loading != null && loading.activeInHierarchy || intro.videoOver && intro.fade && intro.targetAlpha < 0.5f) return "load";
+            // The fade counts whether the video played out or was skipped.
+            bool leaving = intro.fade && intro.targetAlpha < 0.5f;
+            float warned = intro.img != null && intro.img.enabled ? intro.img.color.a : 0f;
+            float reddened = intro.red != null && intro.red.gameObject.activeInHierarchy ? intro.red.color.a : 0f;
+            if (loading != null && loading.activeInHierarchy || leaving && warned < 0.05f && reddened < 0.05f) return "load";
             var video = intro.vp;
             if (video != null && video.isPlaying)
                 return "v" + Math.Min(BootVideo.Frames - 1, (int)(video.time * BootVideo.Rate));
-            int text = intro.img != null ? (int)(intro.img.color.a * 20f) : 0;
-            int red = intro.red != null && intro.red.gameObject.activeInHierarchy ? (int)(intro.red.color.a * 20f) : 0;
-            return $"w{text}:{red}";
+            return $"w{(int)(warned * 20f)}:{(int)(reddened * 20f)}";
         }
 
         // Finds the pentagram view's edge-shading paint and hands it to "draw" with the view's size.
@@ -191,6 +208,18 @@ namespace ThorCompanion
             float since = waitingSince >= 0f ? waitingSince : finishedSince;
             float speed = since >= 0f ? Idle + (Waiting - Idle) * Math.Clamp((now - since) / 0.6f, 0f, 1f)
                         : Holding ? Waiting + (Fast - Waiting) * heat * heat : Idle;
+            if (arrivedAt >= 0f && since < 0f && !Holding)
+            {
+                float t = now - arrivedAt;
+                if (t < WindUp) { heat = t / WindUp; speed = Waiting + (Fast - Waiting) * heat * heat; }
+                else if (t < WindUp + SlowDown)
+                {
+                    float left = 1f - (t - WindUp) / SlowDown;
+                    heat = left;
+                    speed = Idle + (Fast - Idle) * left * left;
+                }
+                else arrivedAt = -1f;
+            }
             var frame = PixelStar.Frame(width, height, now, speed, heat, shading, cover);
             Cover(paint, type, "FILL", 1f, frame, current);
         });

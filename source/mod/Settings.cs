@@ -1,4 +1,4 @@
-// The player's sliders: aim assist strength, look speed, map zoom and enemy dot size. They are drawn on the bottom screen by a small
+// The player's sliders: aim assist strength, look speed, map zoom, enemy dot size and the look of the target marker. They are drawn on the bottom screen by a small
 // Java helper (panel/ThorPanel.java, shipped as thorpanel.dex beside the mod) and read back here. Look speed
 // is applied by scaling how far the game's own camera moved the view in a frame.
 using System;
@@ -14,7 +14,8 @@ namespace ThorCompanion
 {
     static class Settings
     {
-        public static float Aim = 0.4f, LookX = 1f, LookY = 1f, MapZoom = 1f, DotSize = 1f;
+        public static float Aim = 0.4f, LookX = 1f, LookY = 1f, MapZoom = 1f, DotSize = 1f, MarkerSize = 1f;
+        public static int MarkerStyle, MarkerColor = unchecked((int)0xFFFFAA00);
 
         static readonly Java java = new Java();
         static readonly List<JObject> refs = new List<JObject>();
@@ -33,11 +34,16 @@ namespace ThorCompanion
                 if (screen != null)
                     JNI.CallStaticVoidMethod(panel,
                         JNI.GetStaticMethodID(panel, "attach", "(Ljava/lang/Object;)V"), new JValue(screen));
+                JNI.CallStaticVoidMethod(panel, JNI.GetStaticMethodID(panel, "cover", "(I)V"),
+                    new JValue(ScreenCurtain.Covered ? 1 : 0));
                 Aim = Read("aim") / 100f;
                 LookX = Read("sensX") / 100f;
                 LookY = Read("sensY") / 100f;
                 MapZoom = Read("mapZoom") / 100f;
                 DotSize = Read("dotSize") / 100f;
+                MarkerSize = Read("markSize") / 100f;
+                MarkerStyle = Read("markStyle");
+                MarkerColor = Read("markColor");
             }
             catch (Exception e) { failed = true; log.Warning("Sliders unavailable: " + e); }
             finally { RadarStyle.Release(refs); java.Release(); }

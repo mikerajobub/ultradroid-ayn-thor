@@ -19,8 +19,10 @@ namespace ThorCompanion
         static readonly List<JObject> refs = new List<JObject>();
         const int Chunk = PixelStar.Pixel;
         static readonly Java art = new Java();
-        static JObject gradient, overlay; // kept between passes: the app's edge shading and our replacement for it
-        static int overlayFov;
+        // Kept between passes: the app's edge shading, and the two pictures that take turns replacing it.
+        static JObject gradient, pen, shading;
+        static readonly JObject[] pages = new JObject[2], canvases = new JObject[2], overlays = new JObject[2];
+        static int back, overlayWidth, overlayHeight, lastFov = 105;
 
         static T Held<T>(List<JObject> held, T o) where T : JObject { if (o != null) held.Add(o); return o; }
         static T Keep<T>(T o) where T : JObject => Held(refs, o);
@@ -96,7 +98,8 @@ namespace ThorCompanion
             // The plain range rings and solid wedge give way to the overlay.
             SetColor(Field(refs, view, "ringPaint", "Landroid/graphics/Paint;"), 0);
             SetColor(Field(refs, view, "conePaint", "Landroid/graphics/Paint;"), 0);
-            Overlay(view, fov);
+            lastFov = fov;
+            Overlay(view);
             ZoomOut(view);
             return true;
         }
@@ -131,9 +134,23 @@ namespace ThorCompanion
             JNI.CallVoidMethod(paint, JNI.GetMethodID(type, "setStrokeWidth", "(F)V"), new JValue(width));
         }
 
-        // A faded pentagram and the outline of the camera's field of view. The screen's edge shading is the one
-        // full-screen layer drawn over the map, so its shader is replaced by the shading with these drawn on it.
-        static void Overlay(JObject view, int fov)
+        // Turns the faded pentagram a step; called while the map is showing.
+        public static void Spin(MelonLogger.Instance log)
+        {
+            if (failed || !applied) return;
+            try
+            {
+                var view = MapView(refs);
+                if (view != null) Overlay(view);
+            }
+            catch (Exception e) { failed = true; log.Warning("Could not turn the pentagram: " + e); }
+            finally { art.Release(); Release(refs); }
+        }
+
+        // A faded, slowly turning pentagram and the outline of the camera's field of view. The screen's edge
+        // shading is the one full-screen layer drawn over the map, so its shader is replaced by the shading with
+        // these drawn on it.
+        static void Overlay(JObject view)
         {
             var vignette = Field(refs, view, "vignette", "Landroid/graphics/Paint;");
             var paintType = Keep(JNI.GetObjectClass(vignette));
@@ -142,15 +159,9 @@ namespace ThorCompanion
             var current = Keep(JNI.CallObjectMethod<JObject>(vignette, getShader));
             if (Missing(current)) return; // not laid out yet
 
-            bool ours = overlay != null && JNI.IsSameObject(current, overlay);
-            if (ours && fov == overlayFov) return;
-            if (!ours)
+            bool ours = overlays[0] != null && (JNI.IsSameObject(current, overlays[0]) || JNI.IsSameObject(current, overlays[1]));
+            if (!ours && (gradient == null || !JNI.IsSameObject(current, gradient)))
             {
-                if (overlay != null && fov == overlayFov && gradient != null && JNI.IsSameObject(current, gradient))
-                {
-                    Keep(JNI.CallObjectMethod<JObject>(vignette, setShader, new JValue(overlay)));
-                    return;
-                }
                 if (gradient != null) JNI.DeleteGlobalRef(gradient);
                 gradient = JNI.NewGlobalRef<JObject>(current); // the app made a fresh one (new view or size)
             }
@@ -160,57 +171,77 @@ namespace ThorCompanion
             int h = JNI.CallMethod<int>(view, JNI.GetMethodID(viewType, "getHeight", "()I"));
             if (w <= 0 || h <= 0) return;
 
-            var bitmapType = JNI.FindClass("android/graphics/Bitmap");
-            var bitmap = Keep(JNI.CallStaticObjectMethod<JObject>(bitmapType,
-                JNI.GetStaticMethodID(bitmapType, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"),
-                new JValue((w + Chunk - 1) / Chunk), new JValue((h + Chunk - 1) / Chunk),
-                new JValue(Constant("android/graphics/Bitmap$Config", "ARGB_8888"))));
-            var canvasType = JNI.FindClass("android/graphics/Canvas");
-            var canvas = Keep(JNI.NewObject<JObject>(canvasType,
-                JNI.GetMethodID(canvasType, "<init>", "(Landroid/graphics/Bitmap;)V"), new JValue(bitmap)));
             var paintClass = JNI.FindClass("android/graphics/Paint");
-            var newPaint = JNI.GetMethodID(paintClass, "<init>", "()V");
-            var shading = Keep(JNI.NewObject<JObject>(paintClass, newPaint));
-            Keep(JNI.CallObjectMethod<JObject>(shading, setShader, new JValue(gradient)));
-            var pen = Keep(JNI.NewObject<JObject>(paintClass, newPaint));
-            JNI.CallVoidMethod(pen, JNI.GetMethodID(paintClass, "setStyle", "(Landroid/graphics/Paint$Style;)V"),
-                new JValue(Constant("android/graphics/Paint$Style", "STROKE")));
-            var setWidth = JNI.GetMethodID(paintClass, "setStrokeWidth", "(F)V");
-            JNI.CallVoidMethod(pen, setWidth, new JValue((float)Chunk)); // one art pixel
+            var canvasType = JNI.FindClass("android/graphics/Canvas");
+            if (w != overlayWidth || h != overlayHeight) MakePages(w, h);
 
-            // drawn small and shown blown up, so the pentagram comes out in the same chunky pixels as the spinning one
-            JNI.CallVoidMethod(canvas, JNI.GetMethodID(canvasType, "scale", "(FF)V"), new JValue(1f / Chunk), new JValue(1f / Chunk));
+            back ^= 1;
+            var canvas = canvases[back];
+            var bitmapType = JNI.FindClass("android/graphics/Bitmap");
+            JNI.CallVoidMethod(pages[back], JNI.GetMethodID(bitmapType, "eraseColor", "(I)V"), new JValue(0));
+            Keep(JNI.CallObjectMethod<JObject>(shading, setShader, new JValue(gradient)));
             JNI.CallVoidMethod(canvas, JNI.GetMethodID(canvasType, "drawRect", "(FFFFLandroid/graphics/Paint;)V"),
                 new JValue(0f), new JValue(0f), new JValue((float)w), new JValue((float)h), new JValue(shading));
 
             float cx = w / 2f, cy = h / 2f, u = Math.Min(w, h);
-            float r = u * 0.45f;
-            SetColor(pen, unchecked((int)0x38FF3018)); // faded red
+            float r = u * 0.45f, turn = UnityEngine.Time.unscaledTime * ScreenCurtain.Idle % 360f;
+            var setColor = JNI.GetMethodID(paintClass, "setColor", "(I)V");
+            JNI.CallVoidMethod(pen, setColor, new JValue(unchecked((int)0x38FF3018))); // faded red
             JNI.CallVoidMethod(canvas, JNI.GetMethodID(canvasType, "drawCircle", "(FFFLandroid/graphics/Paint;)V"),
                 new JValue(cx), new JValue(cy), new JValue(r), new JValue(pen));
             var line = JNI.GetMethodID(canvasType, "drawLine", "(FFFFLandroid/graphics/Paint;)V");
             for (int k = 0; k < 5; k++)
             {
-                float a = (k * 144f - 90f) * MathF.PI / 180f, b = a + 144f * MathF.PI / 180f;
+                float a = (turn + k * 144f - 90f) * MathF.PI / 180f, b = a + 144f * MathF.PI / 180f;
                 JNI.CallVoidMethod(canvas, line, new JValue(cx + r * MathF.Cos(a)), new JValue(cy + r * MathF.Sin(a)),
                     new JValue(cx + r * MathF.Cos(b)), new JValue(cy + r * MathF.Sin(b)), new JValue(pen));
             }
 
             // The view cone's two sides. It points up, because the map turns with the player.
             float reach = u * 0.42f;
-            SetColor(pen, unchecked((int)0x70FF9A20));
+            JNI.CallVoidMethod(pen, setColor, new JValue(unchecked((int)0x70FF9A20)));
             foreach (float side in new[] { -1f, 1f })
             {
-                float a = (-90f + side * fov / 2f) * MathF.PI / 180f;
+                float a = (-90f + side * lastFov / 2f) * MathF.PI / 180f;
                 JNI.CallVoidMethod(canvas, line, new JValue(cx), new JValue(cy),
                     new JValue(cx + reach * MathF.Cos(a)), new JValue(cy + reach * MathF.Sin(a)), new JValue(pen));
             }
-            var shader = PixelStar.Blocky(art, bitmap, Chunk);
-            if (overlay != null) JNI.DeleteGlobalRef(overlay);
-            overlay = JNI.NewGlobalRef<JObject>(shader);
-            overlayFov = fov;
-            art.Release();
-            Keep(JNI.CallObjectMethod<JObject>(vignette, setShader, new JValue(overlay)));
+            Keep(JNI.CallObjectMethod<JObject>(vignette, setShader, new JValue(overlays[back])));
+        }
+
+        // Drawn small and shown blown up, so the pentagram comes out in the same chunky pixels as the large one.
+        static void MakePages(int w, int h)
+        {
+            var bitmapType = JNI.FindClass("android/graphics/Bitmap");
+            var canvasType = JNI.FindClass("android/graphics/Canvas");
+            var paintClass = JNI.FindClass("android/graphics/Paint");
+            var newPaint = JNI.GetMethodID(paintClass, "<init>", "()V");
+            if (pen == null)
+            {
+                shading = JNI.NewGlobalRef<JObject>(Keep(JNI.NewObject<JObject>(paintClass, newPaint)));
+                pen = JNI.NewGlobalRef<JObject>(Keep(JNI.NewObject<JObject>(paintClass, newPaint)));
+                JNI.CallVoidMethod(pen, JNI.GetMethodID(paintClass, "setStyle", "(Landroid/graphics/Paint$Style;)V"),
+                    new JValue(Constant("android/graphics/Paint$Style", "STROKE")));
+                JNI.CallVoidMethod(pen, JNI.GetMethodID(paintClass, "setStrokeWidth", "(F)V"), new JValue((float)Chunk)); // one art pixel
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                if (pages[i] != null)
+                {
+                    JNI.DeleteGlobalRef(pages[i]); JNI.DeleteGlobalRef(canvases[i]); JNI.DeleteGlobalRef(overlays[i]);
+                }
+                var bitmap = Keep(JNI.CallStaticObjectMethod<JObject>(bitmapType,
+                    JNI.GetStaticMethodID(bitmapType, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;"),
+                    new JValue((w + Chunk - 1) / Chunk), new JValue((h + Chunk - 1) / Chunk),
+                    new JValue(Constant("android/graphics/Bitmap$Config", "ARGB_8888"))));
+                var canvas = Keep(JNI.NewObject<JObject>(canvasType,
+                    JNI.GetMethodID(canvasType, "<init>", "(Landroid/graphics/Bitmap;)V"), new JValue(bitmap)));
+                JNI.CallVoidMethod(canvas, JNI.GetMethodID(canvasType, "scale", "(FF)V"), new JValue(1f / Chunk), new JValue(1f / Chunk));
+                pages[i] = JNI.NewGlobalRef<JObject>(bitmap);
+                canvases[i] = JNI.NewGlobalRef<JObject>(canvas);
+                overlays[i] = JNI.NewGlobalRef<JObject>(PixelStar.Blocky(art, bitmap, Chunk));
+            }
+            overlayWidth = w; overlayHeight = h;
         }
     }
 }
