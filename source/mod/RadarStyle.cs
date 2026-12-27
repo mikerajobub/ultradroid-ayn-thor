@@ -109,6 +109,7 @@ namespace ThorCompanion
         static JObject zoomed; // the view already adjusted: the app makes a new one when its settings change
         static float appZoom;  // what the app gave that view
         static bool appRotate;
+        public static float BaseZoom = ZoomScale; // the map's zoom before the player's slider
 
         static void ZoomOut(JObject view)
         {
@@ -120,7 +121,8 @@ namespace ThorCompanion
                 if (zoomed != null) JNI.DeleteGlobalRef(zoomed);
                 zoomed = JNI.NewGlobalRef<JObject>(view);
             }
-            JNI.SetField(view, zoom, appZoom * ZoomScale * Settings.MapZoom);
+            BaseZoom = appZoom * ZoomScale;
+            JNI.SetField(view, zoom, BaseZoom * Settings.MapZoom);
             JNI.SetField(view, JNI.GetFieldID(Keep(JNI.GetObjectClass(view)), "rotateWithPlayer", "Z"),
                 appRotate && Settings.MapRotate);
         }
@@ -204,8 +206,8 @@ namespace ThorCompanion
             // The view cone's two sides. It points up while the map turns with the player, else where they face.
             float heading = ScreenCurtain.NorthUp
                 ? JNI.GetField<float>(view, JNI.GetFieldID(viewType, "dyaw", "F")) : 0f;
-            float reach = u * 0.42f;
-            JNI.CallVoidMethod(pen, setColor, new JValue(unchecked((int)0x70FF9A20)));
+            float reach = r; // out to the pentagram's ring
+            JNI.CallVoidMethod(pen, setColor, new JValue(unchecked((int)0x6A30FF60))); // the radar sweep's green
             foreach (float side in new[] { -1f, 1f })
             {
                 float a = (-90f + heading + side * lastFov / 2f) * MathF.PI / 180f;

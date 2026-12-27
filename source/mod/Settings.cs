@@ -37,6 +37,8 @@ namespace ThorCompanion
                         JNI.GetStaticMethodID(panel, "attach", "(Ljava/lang/Object;)V"), new JValue(screen));
                 JNI.CallStaticVoidMethod(panel, JNI.GetStaticMethodID(panel, "cover", "(I)V"),
                     new JValue(ScreenCurtain.Covered ? 1 : 0));
+                JNI.CallStaticVoidMethod(panel, JNI.GetStaticMethodID(panel, "mapBase", "(F)V"),
+                    new JValue(RadarStyle.BaseZoom));
                 Aim = Read("aim") / 100f;
                 LookX = Read("sensX") / 100f;
                 LookY = Read("sensY") / 100f;

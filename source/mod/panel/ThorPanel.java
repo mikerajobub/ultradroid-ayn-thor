@@ -115,6 +115,7 @@ public final class ThorPanel {
         panel.setClickable(true);
         // Three pages behind tabs, stacked so the panel keeps one height.
         LinearLayout tabs = row(context);
+        tabRow = tabs;
         FrameLayout stack = new FrameLayout(context);
         final String[] names = { "AIM", "MAP", "TARGET" };
         final LinearLayout[] pages = new LinearLayout[names.length];
@@ -158,13 +159,16 @@ public final class ThorPanel {
             }
         });
 
+        preview = new Sample(context);
+        preview.setVisibility(View.GONE);
+        p.addContentView(preview, new FrameLayout.LayoutParams(-1, -1)); // behind the panel
         p.addContentView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         p.addContentView(button, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         ui.removeCallbacks(tick);
         ui.post(tick);
     }
 
-    private static void slider(LinearLayout page, final String title, final String key, int value, final int low, int high) {
+    private static void slider(final LinearLayout page, final String title, final String key, int value, final int low, int high) {
         final TextView label = text(title + "   " + value + "%", 17);
         SeekBar bar = new SeekBar(screen.getContext());
         bar.setMax((high - low) / 5);
@@ -181,9 +185,10 @@ public final class ThorPanel {
                 else if (key.equals("dotSize")) dotSize = now;
                 else markSize = now;
                 saved.edit().putInt(key, now).apply();
+                preview.invalidate();
             }
-            public void onStartTrackingTouch(SeekBar b) { }
-            public void onStopTrackingTouch(SeekBar b) { }
+            public void onStartTrackingTouch(SeekBar b) { if (key.equals("mapZoom") || key.equals("dotSize")) sample(true, page, label, b); }
+            public void onStopTrackingTouch(SeekBar b) { if (key.equals("mapZoom") || key.equals("dotSize")) sample(false, page, label, b); }
         });
         android.content.res.ColorStateList orange = android.content.res.ColorStateList.valueOf(0xFFFF6A1A);
         bar.setProgressTintList(orange);
@@ -423,11 +428,108 @@ public final class ThorPanel {
         }
     };
 
+    // A sample map shown behind the slider while map zoom or dot size is dragged, drawn to the live map's
+    // scale so the change can be judged from the menu.
+    private static View preview;
+    private static LinearLayout tabRow;
+    private static volatile float base = 0.75f; // the map's zoom before the slider, told by the mod
+    public static void mapBase(float zoom) { base = zoom; }
+
+    // Enemy markers as the mod paints them (EnemySprites.cs, EnemyMarkers.cs): art, world units per art pixel,
+    // then where each sample stands, in world units from the player.
+    private static final Object[][] SAMPLES = {
+        { "###|###|###", 1.0f, -9f, 12f }, { "###|###|###", 1.0f, -4f, 16f }, { "###|###|###", 1.0f, -12f, 19f },
+        { ".###.|#...#|#.#.#|#...#|.###.", 0.75f, 10f, 15f },
+        { "..###..|.#####.|##.#.##|#######|##...##|.##.##.|..###..", 0.65f, 17f, -6f },
+        { "#.......#|##.....##|.##.#.##.|..#####..|...#.#...|..#####..|.##.#.##.|##.....##|#.......#", 0.6f, -17f, -10f },
+        { "..#####..|.#######.|#########|#..###..#|#..###..#|####.####|.#######.|..#.#.#..|..#.#.#..", 0.8f, 6f, -19f },
+    };
+    // rooms and halls: left, far, right, near
+    private static final float[][] ROOMS = {
+        { -22f, -26f, 24f, 8f }, { -6f, 6f, 6f, 30f }, { -20f, 26f, 20f, 52f }, { 22f, -12f, 46f, -2f },
+        { 44f, -30f, 70f, 14f }, { -44f, -6f, -20f, 4f }, { -66f, -24f, -42f, 26f },
+    };
+
+    private static final class Sample extends View {
+        private android.graphics.Bitmap low;
+        private final android.graphics.Paint paint = new android.graphics.Paint();
+        Sample(Context context) { super(context); }
+
+        protected void onDraw(android.graphics.Canvas out) {
+            int w = getWidth(), h = getHeight(), pix = 3;
+            if (w <= 0 || h <= 0) return;
+            if (low == null) low = android.graphics.Bitmap.createBitmap(w / pix, h / pix, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(low);
+            c.drawColor(0xFF0B0504);
+            c.scale(low.getWidth() / (float) w, low.getHeight() / (float) h);
+            float u = Math.min(w, h), cx = w / 2f, cy = h / 2f;
+            float zoom = base * mapZoom / 100f;
+            float sc = u * zoom / 80f;                // screen px per world unit, as MapView has it
+            float edge = sc / 3f;
+            paint.setAntiAlias(false);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            for (int pass = 0; pass < 2; pass++) {
+                paint.setColor(pass == 0 ? 0xFFFF6A1A : 0xFF5A2410);
+                float grow = pass == 0 ? edge : 0f;   // outlines first, so joined rooms share one outline
+                for (float[] r : ROOMS)
+                    c.drawRect(cx + r[0] * sc - grow, cy - r[3] * sc - grow, cx + r[2] * sc + grow, cy - r[1] * sc + grow, paint);
+            }
+            // view cone and player: fixed on screen
+            paint.setStrokeWidth(pix * 3); // as thick as the live map's lines
+            paint.setColor(0x6A30FF60);
+            c.drawLine(cx, cy, cx - u * 0.363f, cy - u * 0.267f, paint);
+            c.drawLine(cx, cy, cx + u * 0.363f, cy - u * 0.267f, paint);
+            float a = u * 0.02f;
+            android.graphics.Path arrow = new android.graphics.Path();
+            arrow.moveTo(cx, cy - a * 1.5f); arrow.lineTo(cx + a, cy + a); arrow.lineTo(cx, cy + a * 0.45f);
+            arrow.lineTo(cx - a, cy + a); arrow.close();
+            paint.setColor(0xFFF2E6D0);
+            c.drawPath(arrow, paint);
+
+            for (Object[] e : SAMPLES) {
+                String[] art = ((String) e[0]).split("\\|");
+                // the mod keeps markers the same size on screen whatever the zoom slider says
+                float cell = (Float) e[1] * dotSize / 100f * u * base / 80f;
+                float left = cx + (Float) e[2] * sc - art.length * cell / 2f;
+                float top = cy - (Float) e[3] * sc - art.length * cell / 2f;
+                for (int pass = 0; pass < 2; pass++) {
+                    paint.setColor(pass == 0 ? 0xFF0B0504 : 0xFF00F6FF);
+                    float grow = pass == 0 ? cell : 0f;
+                    for (int row = 0; row < art.length; row++)
+                        for (int col = 0; col < art.length; col++)
+                            if (art[row].charAt(col) == '#')
+                                c.drawRect(left + col * cell - grow, top + row * cell - grow,
+                                           left + (col + 1) * cell + grow, top + (row + 1) * cell + grow, paint);
+                }
+            }
+            android.graphics.Paint blit = new android.graphics.Paint();
+            blit.setFilterBitmap(false);
+            out.drawBitmap(low, null, new android.graphics.Rect(0, 0, w, h), blit);
+        }
+    }
+
+    // While dragging, only the slider being moved stays on top of the sample map.
+    private static void sample(boolean on, LinearLayout page, View label, View bar) {
+        preview.setVisibility(on ? View.VISIBLE : View.GONE);
+        panel.setBackground(on ? null : slab());
+        tabRow.setAlpha(on ? 0f : 1f);
+        button.setAlpha(on ? 0f : 1f);
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View child = page.getChildAt(i);
+            child.setAlpha(on && child != label && child != bar ? 0f : 1f);
+        }
+        label.setBackground(on ? slab() : null);
+        label.setPadding(on ? dp(10) : 0, on ? dp(6) : 0, on ? dp(10) : 0, on ? dp(6) : 0);
+    }
+
     private static void update() throws Exception {
         ViewGroup host = (ViewGroup) field(screen, "host");
         boolean away = host.getVisibility() != View.VISIBLE && !covered;
         button.setVisibility(away ? View.VISIBLE : View.GONE);
-        if (!away) panel.setVisibility(View.GONE);
+        if (!away) {
+            panel.setVisibility(View.GONE);
+            preview.setVisibility(View.GONE);
+        }
         if (covered) return; // leave the touch flag as it is
 
         Window window = screen.getWindow();

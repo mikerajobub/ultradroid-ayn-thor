@@ -150,7 +150,7 @@ namespace ThorCompanion
             if (pulse is { } sweep) // drawn first, so the markers stay on top of it
             {
                 float zoomLevel = JNI.GetField<float>(view, JNI.GetFieldID(viewType, "zoom", "F"));
-                float reach = 0.42f * 80f / Math.Max(zoomLevel, 0.1f);        // same length as the cone's sides
+                float reach = 0.45f * 80f / Math.Max(zoomLevel, 0.1f);        // same length as the cone's sides
                 float head = UnityEngine.Time.unscaledTime % Period / Period * reach;
                 float x = (sweep.x - minX) * scale, y = (sweep.z - minZ) * scale;
                 var arc = Method(type, "drawArc", "(FFFFFFZLandroid/graphics/Paint;)V");
