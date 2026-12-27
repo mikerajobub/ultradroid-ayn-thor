@@ -75,6 +75,14 @@ namespace ThorCompanion
             finally { RadarStyle.Release(refs); java.Release(); }
         }
 
+        // Draws the map's floor dark black-red. Java does it: the mod's JNI layer cannot pass a float array.
+        public static void TintMap(JObject paint)
+        {
+            if (panel == null) return;
+            JNI.CallStaticVoidMethod(panel,
+                JNI.GetStaticMethodID(panel, "tintMap", "(Ljava/lang/Object;)V"), new JValue(paint));
+        }
+
         static int Read(string name) =>
             JNI.CallStaticMethod<int>(panel, JNI.GetStaticMethodID(panel, name, "()I"));
 

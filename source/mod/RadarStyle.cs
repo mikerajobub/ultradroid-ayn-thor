@@ -74,6 +74,22 @@ namespace ThorCompanion
             return Missing(view) ? null : view;
         }
 
+        // Whether the bottom screen holds the layout of this level. True while there is no screen to ask.
+        public static bool HasMap(string level)
+        {
+            try
+            {
+                var view = MapView(refs);
+                if (view == null) return true;
+                if (Missing(Field(refs, view, "mapBmp", "Landroid/graphics/Bitmap;"))) return false;
+                var held = Field(refs, view, "mapLevel", "Ljava/lang/String;");
+                return JNI.CallMethod<bool>(held, Java.Method("java/lang/Object", "equals", "(Ljava/lang/Object;)Z"),
+                    new JValue(art.Text(level)));
+            }
+            catch (Exception) { return true; }
+            finally { Release(refs); art.Release(); }
+        }
+
         public static JObject Field(List<JObject> held, JObject owner, string name, string signature) =>
             Held(held, JNI.GetObjectField<JObject>(owner,
                 JNI.GetFieldID(Held(held, JNI.GetObjectClass(owner)), name, signature)));
@@ -99,6 +115,7 @@ namespace ThorCompanion
             SetColor(Field(refs, view, "ringPaint", "Landroid/graphics/Paint;"), 0);
             SetColor(Field(refs, view, "conePaint", "Landroid/graphics/Paint;"), 0);
             lastFov = fov;
+            Settings.TintMap(Field(refs, view, "bmpPaint", "Landroid/graphics/Paint;"));
             Overlay(view);
             ZoomOut(view);
             return true;
@@ -190,19 +207,44 @@ namespace ThorCompanion
                 new JValue(0f), new JValue(0f), new JValue((float)w), new JValue((float)h), new JValue(shading));
 
             float cx = w / 2f, cy = h / 2f, u = Math.Min(w, h);
-            float r = u * 0.45f, turn = UnityEngine.Time.unscaledTime * ScreenCurtain.Idle % 360f;
+            float r = u * 0.42f, turn = UnityEngine.Time.unscaledTime * ScreenCurtain.Idle % 3600f;
             var setColor = JNI.GetMethodID(paintClass, "setColor", "(I)V");
-            JNI.CallVoidMethod(pen, setColor, new JValue(unchecked((int)0x38FF3018))); // faded red
-            JNI.CallVoidMethod(canvas, JNI.GetMethodID(canvasType, "drawCircle", "(FFFLandroid/graphics/Paint;)V"),
-                new JValue(cx), new JValue(cy), new JValue(r), new JValue(pen));
+            var setWidth = JNI.GetMethodID(paintClass, "setStrokeWidth", "(F)V");
+            var circle = JNI.GetMethodID(canvasType, "drawCircle", "(FFFLandroid/graphics/Paint;)V");
             var line = JNI.GetMethodID(canvasType, "drawLine", "(FFFFLandroid/graphics/Paint;)V");
-            for (int k = 0; k < 5; k++)
+            void Stroke(float width, uint argb)
             {
-                float a = (turn + k * 144f - 90f) * MathF.PI / 180f, b = a + 144f * MathF.PI / 180f;
-                JNI.CallVoidMethod(canvas, line, new JValue(cx + r * MathF.Cos(a)), new JValue(cy + r * MathF.Sin(a)),
-                    new JValue(cx + r * MathF.Cos(b)), new JValue(cy + r * MathF.Sin(b)), new JValue(pen));
+                JNI.CallVoidMethod(pen, setWidth, new JValue(width * Chunk));
+                JNI.CallVoidMethod(pen, setColor, new JValue(unchecked((int)argb)));
+            }
+            void Circle(float radius) =>
+                JNI.CallVoidMethod(canvas, circle, new JValue(cx), new JValue(cy), new JValue(radius), new JValue(pen));
+            void Line(float x0, float y0, float x1, float y1) =>
+                JNI.CallVoidMethod(canvas, line, new JValue(x0), new JValue(y0), new JValue(x1), new JValue(y1), new JValue(pen));
+            void Star()
+            {
+                for (int k = 0; k < 5; k++)
+                {
+                    float a = (turn + k * 144f - 90f) * MathF.PI / 180f, b = a + 144f * MathF.PI / 180f;
+                    Line(cx + r * 0.93f * MathF.Cos(a), cy + r * 0.93f * MathF.Sin(a),
+                         cx + r * 0.93f * MathF.Cos(b), cy + r * 0.93f * MathF.Sin(b));
+                }
             }
 
+            // The large pentagram of the menus (PixelStar.cs), faded: double ring, turning ticks, glowing star.
+            Stroke(1.5f, 0x608A1408); Circle(r);
+            Stroke(1f, 0x604A0C05); Circle(r * 0.93f);
+            Stroke(1f, 0x608A1408);
+            for (int k = 0; k < 36; k++)
+            {
+                float a = (-turn * 0.6f + k * 10f) * MathF.PI / 180f;
+                float r0 = r * 1.05f, r1 = r * (k % 3 == 0 ? 1.15f : 1.10f);
+                Line(cx + r0 * MathF.Cos(a), cy + r0 * MathF.Sin(a), cx + r1 * MathF.Cos(a), cy + r1 * MathF.Sin(a));
+            }
+            float pulse = 0.7f + 0.3f * MathF.Sin(UnityEngine.Time.unscaledTime * 2.2f);
+            Stroke(3f, (uint)(28 * pulse) << 24 | 0xE02010); Star();
+            Stroke(1f, 0x60E02010); Star();
+            Stroke(1f, 0); // the view lines below use one art pixel
             // The view cone's two sides. It points up while the map turns with the player, else where they face.
             float heading = ScreenCurtain.NorthUp
                 ? JNI.GetField<float>(view, JNI.GetFieldID(viewType, "dyaw", "F")) : 0f;

@@ -88,7 +88,8 @@ namespace ThorCompanion
                         writer.WriteLine("{\"t\":\"hello\",\"v\":1,\"build\":\"ultrakill-4.2.1\"}");
                         writer.Flush();
                     }
-                    resendMap = true;
+                    // Not the map: the APK's script replaces this connection every 2 s, and each copy of the map
+                    // the app receives is redrawn from scratch, which flickers. Update() sends it when it is missing.
                     if (!announced) { announced = true; log.Msg("Connected to the bottom-screen companion"); }
                     string line;
                     while (running && (line = reader.ReadLine()) != null) OnLine(line);
@@ -146,7 +147,8 @@ namespace ThorCompanion
             ScreenCurtain.Update(log, job == null && mapLine != null);
             try
             {
-                if (now >= nextSlow) { nextSlow = now + 1f; ApplyTouch(); ApplyHud(); RadarStyle.Apply(ViewAngle(), log); }
+                if (now >= nextSlow) { nextSlow = now + 1f; ApplyTouch(); ApplyHud(); RadarStyle.Apply(ViewAngle(), log);
+                    if (mapLine != null && !RadarStyle.HasMap("L" + levelId)) { resendMap = true; wake.Set(); } }
                 if (mapAt > 0 && now >= mapAt) { mapAt = 0; StartMap(); }
                 StepMap();
                 if (now >= nextState) { nextState = now + StateEvery; SendState(); }

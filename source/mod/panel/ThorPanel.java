@@ -140,9 +140,9 @@ public final class ThorPanel {
         slider(pages[0], "AIM ASSIST", "aim", aim, 0, 100);
         slider(pages[0], "LOOK SPEED  LEFT / RIGHT", "sensX", sensX, 25, 250);
         slider(pages[0], "LOOK SPEED  UP / DOWN", "sensY", sensY, 25, 250);
-        slider(pages[1], "MAP ZOOM", "mapZoom", mapZoom, 50, 200);
-        slider(pages[1], "ENEMY DOT SIZE", "dotSize", dotSize, 50, 200);
-        slider(pages[2], "MARKER SIZE", "markSize", markSize, 50, 200);
+        slider(pages[1], "MAP ZOOM", "mapZoom", mapZoom, 25, 200);
+        slider(pages[1], "ENEMY DOT SIZE", "dotSize", dotSize, 25, 200);
+        slider(pages[2], "MARKER SIZE", "markSize", markSize, 25, 200);
         rotateSwitch(pages[1]);
         styleRow(pages[2]);
         colorRow(pages[2]);
@@ -187,8 +187,8 @@ public final class ThorPanel {
                 saved.edit().putInt(key, now).apply();
                 preview.invalidate();
             }
-            public void onStartTrackingTouch(SeekBar b) { if (key.equals("mapZoom") || key.equals("dotSize")) sample(true, page, label, b); }
-            public void onStopTrackingTouch(SeekBar b) { if (key.equals("mapZoom") || key.equals("dotSize")) sample(false, page, label, b); }
+            public void onStartTrackingTouch(SeekBar b) { if (key.equals("mapZoom") || key.equals("dotSize") || key.equals("markSize")) { aiming = key.equals("markSize"); sample(true, page, label, b); } }
+            public void onStopTrackingTouch(SeekBar b) { if (key.equals("mapZoom") || key.equals("dotSize") || key.equals("markSize")) { aiming = key.equals("markSize"); sample(false, page, label, b); } }
         });
         android.content.res.ColorStateList orange = android.content.res.ColorStateList.valueOf(0xFFFF6A1A);
         bar.setProgressTintList(orange);
@@ -380,6 +380,16 @@ public final class ThorPanel {
         });
     }
 
+    // Set on the paint the app draws its level picture with, so a redrawn map is never seen in the old colour.
+    // Each line maps one channel: the floor turns dark black-red and the wall outlines keep their orange.
+    public static void tintMap(Object paint) {
+        ((android.graphics.Paint) paint).setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[] {
+                1.394f, 0, 0, 0, -100.4f,   // red:   90 -> 25, 255 -> 255
+                0, 1.471f, 0, 0, -49.9f,    // green: 36 -> 3, 106 -> 106
+                0, 0, 1, 0, -13f,           // blue:  16 -> 3
+                0, 0, 0, 1, 0 }));
+    }
+
     public static void cardEnd() { ui.post(end); }
 
     private static final Runnable end = new Runnable() {
@@ -458,6 +468,7 @@ public final class ThorPanel {
         protected void onDraw(android.graphics.Canvas out) {
             int w = getWidth(), h = getHeight(), pix = 3;
             if (w <= 0 || h <= 0) return;
+            if (aiming) { target(out, w, h); return; }
             if (low == null) low = android.graphics.Bitmap.createBitmap(w / pix, h / pix, android.graphics.Bitmap.Config.ARGB_8888);
             android.graphics.Canvas c = new android.graphics.Canvas(low);
             c.drawColor(0xFF0B0504);
@@ -469,7 +480,7 @@ public final class ThorPanel {
             paint.setAntiAlias(false);
             paint.setStyle(android.graphics.Paint.Style.FILL);
             for (int pass = 0; pass < 2; pass++) {
-                paint.setColor(pass == 0 ? 0xFFFF6A1A : 0xFF5A2410);
+                paint.setColor(pass == 0 ? 0xFFFF6A1A : 0xFF190303);
                 float grow = pass == 0 ? edge : 0f;   // outlines first, so joined rooms share one outline
                 for (float[] r : ROOMS)
                     c.drawRect(cx + r[0] * sc - grow, cy - r[3] * sc - grow, cx + r[2] * sc + grow, cy - r[1] * sc + grow, paint);
@@ -477,8 +488,8 @@ public final class ThorPanel {
             // view cone and player: fixed on screen
             paint.setStrokeWidth(pix * 3); // as thick as the live map's lines
             paint.setColor(0x6A30FF60);
-            c.drawLine(cx, cy, cx - u * 0.363f, cy - u * 0.267f, paint);
-            c.drawLine(cx, cy, cx + u * 0.363f, cy - u * 0.267f, paint);
+            c.drawLine(cx, cy, cx - u * 0.338f, cy - u * 0.249f, paint);
+            c.drawLine(cx, cy, cx + u * 0.338f, cy - u * 0.249f, paint);
             float a = u * 0.02f;
             android.graphics.Path arrow = new android.graphics.Path();
             arrow.moveTo(cx, cy - a * 1.5f); arrow.lineTo(cx + a, cy + a); arrow.lineTo(cx, cy + a * 0.45f);
@@ -508,9 +519,28 @@ public final class ThorPanel {
         }
     }
 
+    private static boolean aiming; // the sample shows the target marker instead of the map
+
+    // A stand-in enemy with the chosen marker on it, at the pixel size it has on the top screen for an enemy at
+    // middle distance (TargetMarker.cs: screen height x 1.6 / distance, here about 15 units).
+    private static void target(android.graphics.Canvas c, int w, int h) {
+        android.graphics.Paint paint = new android.graphics.Paint();
+        c.drawColor(0xFF1A1012);
+        float cx = w / 2f, cy = h * 0.68f, size = 1080f * 0.107f * markSize / 100f;
+        float k = 1080f * 0.107f / 8f; // the figure keeps its size while the marker changes
+        float[][] body = { { -1.5f, -6f, 1.5f, -3.2f }, { -2.6f, -3f, 2.6f, 2f }, { -4f, -2.6f, -2.8f, 2.4f },
+                           { 2.8f, -2.6f, 4f, 2.4f }, { -2.2f, 2.2f, -0.6f, 7f }, { 0.6f, 2.2f, 2.2f, 7f } };
+        paint.setColor(0xFF7A5C50);
+        for (float[] r : body) c.drawRect(cx + r[0] * k, cy + r[1] * k, cx + r[2] * k, cy + r[3] * k, paint);
+        paint.setFilterBitmap(false);
+        c.drawBitmap(shape(markStyle, COLORS[markColor]), null,
+            new android.graphics.RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f), paint);
+    }
+
     // While dragging, only the slider being moved stays on top of the sample map.
     private static void sample(boolean on, LinearLayout page, View label, View bar) {
         preview.setVisibility(on ? View.VISIBLE : View.GONE);
+        preview.invalidate();
         panel.setBackground(on ? null : slab());
         tabRow.setAlpha(on ? 0f : 1f);
         button.setAlpha(on ? 0f : 1f);
