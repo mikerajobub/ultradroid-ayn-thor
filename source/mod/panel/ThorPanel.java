@@ -24,7 +24,7 @@ import java.lang.reflect.Field;
  * pause); during play the screen ignores touch, as before.
  */
 public final class ThorPanel {
-    private static volatile int aim = 40, sensX = 100, sensY = 100, mapZoom = 100, dotSize = 100, markSize = 100, markStyle = 0, markColor = 0;
+    private static volatile int aim = 40, sensX = 100, sensY = 100, mapZoom = 100, dotSize = 100, markSize = 100, markStyle = 0, markColor = 0, mapRotate = 1;
     private static final int[] COLORS = { 0xFFFFAA00, 0xFFFF3030, 0xFFFFE640, 0xFF40FF60, 0xFF00F6FF, 0xFFFF4AD0, 0xFFFFFFFF };
     private static final int STYLES = 4, PIXELS = 48;
     private static final android.widget.ImageView[] styleViews = new android.widget.ImageView[STYLES];
@@ -46,6 +46,7 @@ public final class ThorPanel {
     public static int markSize() { return markSize; }
     public static int markStyle() { return markStyle; }
     public static int markColor() { return COLORS[markColor]; }
+    public static int mapRotate() { return mapRotate; }
 
     public static void attach(final Object presentation) {
         ui.post(new Runnable() {
@@ -101,6 +102,7 @@ public final class ThorPanel {
         mapZoom = saved.getInt("mapZoom", 100);
         dotSize = saved.getInt("dotSize", 100);
         markSize = saved.getInt("markSize", 100);
+        mapRotate = saved.getInt("mapRotate", 1);
         markStyle = Math.max(0, Math.min(STYLES - 1, saved.getInt("markStyle", 0)));
         markColor = Math.max(0, Math.min(COLORS.length - 1, saved.getInt("markColor", 0)));
         try { font = Typeface.createFromAsset(context.getAssets(), "vcr_osd_mono.ttf"); }
@@ -140,6 +142,7 @@ public final class ThorPanel {
         slider(pages[1], "MAP ZOOM", "mapZoom", mapZoom, 50, 200);
         slider(pages[1], "ENEMY DOT SIZE", "dotSize", dotSize, 50, 200);
         slider(pages[2], "MARKER SIZE", "markSize", markSize, 50, 200);
+        rotateSwitch(pages[1]);
         styleRow(pages[2]);
         colorRow(pages[2]);
         paintChoices();
@@ -213,6 +216,29 @@ public final class ThorPanel {
             pages[i].setVisibility(i == which ? View.VISIBLE : View.INVISIBLE);
             heads[i].setBackground(frame(i == which ? 0xFF5A2408 : 0x00000000, i == which ? 0xFFFF6A1A : 0xFF4A2A18));
         }
+    }
+
+    private static void rotateSwitch(LinearLayout page) {
+        final TextView t = text("", 17);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(12), 0, dp(12));
+        final Runnable show = new Runnable() {
+            public void run() {
+                t.setText("MAP ROTATION   " + (mapRotate != 0 ? "ON" : "OFF"));
+                t.setBackground(frame(mapRotate != 0 ? 0xFF5A2408 : 0x00000000, 0xFFFF6A1A));
+            }
+        };
+        t.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                mapRotate = mapRotate != 0 ? 0 : 1;
+                saved.edit().putInt("mapRotate", mapRotate).apply();
+                show.run();
+            }
+        });
+        show.run();
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(dp(4), dp(4), dp(4), dp(4));
+        page.addView(t, p);
     }
 
     private static void styleRow(LinearLayout page) {
@@ -312,6 +338,91 @@ public final class ThorPanel {
             }
         return bmp;
     }
+    // The "Made with Unity" card: the game cannot draw for us while the engine shows it, so the bottom screen
+    // copies the top screen's picture as it fades. Only frames on the card's own background are taken.
+    private static final int CARD = 0xFF231F20;
+    private static View card;
+    private static android.view.SurfaceView source;
+    private static android.graphics.Bitmap taken, spare;
+    private static boolean copying;
+    private static volatile int copies;
+    public static int cardFrames() { return copies; }
+
+    public static void cardStart(final Object presentation) {
+        ui.post(new Runnable() {
+            public void run() {
+                try {
+                    final Presentation p = (Presentation) presentation;
+                    card = new View(p.getContext()) {
+                        protected void onDraw(android.graphics.Canvas c) {
+                            c.drawColor(CARD);
+                            if (taken == null) return;
+                            float s = getHeight() / (float) taken.getHeight(); // same size as the top, sides cut off
+                            c.translate((getWidth() - taken.getWidth() * s) / 2f, 0f);
+                            c.scale(s, s);
+                            c.drawBitmap(taken, 0f, 0f, null);
+                        }
+                    };
+                    p.addContentView(card, new FrameLayout.LayoutParams(-1, -1));
+                    Class<?> player = Class.forName("com.unity3d.player.UnityPlayer", false, p.getContext().getClassLoader());
+                    Field f = player.getDeclaredField("currentActivity");
+                    f.setAccessible(true);
+                    source = surface(((android.app.Activity) f.get(null)).getWindow().getDecorView());
+                    ui.post(copy);
+                    ui.postDelayed(end, 60000); // never leave the screen covered
+                } catch (Exception e) { android.util.Log.w("ThorPanel", "card", e); }
+            }
+        });
+    }
+
+    public static void cardEnd() { ui.post(end); }
+
+    private static final Runnable end = new Runnable() {
+        public void run() {
+            ui.removeCallbacks(copy);
+            if (card != null && card.getParent() != null) ((ViewGroup) card.getParent()).removeView(card);
+            card = null;
+            source = null;
+        }
+    };
+
+    private static android.view.SurfaceView surface(View view) {
+        if (view instanceof android.view.SurfaceView) return (android.view.SurfaceView) view;
+        if (view instanceof ViewGroup)
+            for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
+                android.view.SurfaceView found = surface(((ViewGroup) view).getChildAt(i));
+                if (found != null) return found;
+            }
+        return null;
+    }
+
+    private static boolean onCard(int c) {
+        return Math.abs(((c >> 16) & 255) - 35) < 8 && Math.abs(((c >> 8) & 255) - 31) < 8 && Math.abs((c & 255) - 32) < 8;
+    }
+
+    private static final Runnable copy = new Runnable() {
+        public void run() {
+            if (card == null) return;
+            ui.postDelayed(this, 16);
+            if (copying || source == null || !source.getHolder().getSurface().isValid()) return;
+            if (spare == null) spare = android.graphics.Bitmap.createBitmap(1920, 1080, android.graphics.Bitmap.Config.ARGB_8888);
+            copying = true;
+            try {
+                android.view.PixelCopy.request(source, spare, new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                    public void onPixelCopyFinished(int result) {
+                        copying = false;
+                        if (card == null || result != android.view.PixelCopy.SUCCESS || !onCard(spare.getPixel(8, 8))) return;
+                        android.graphics.Bitmap was = taken;
+                        taken = spare;
+                        spare = was;
+                        copies++;
+                        card.invalidate();
+                    }
+                }, ui);
+            } catch (IllegalArgumentException e) { copying = false; }
+        }
+    };
+
     private static void update() throws Exception {
         ViewGroup host = (ViewGroup) field(screen, "host");
         boolean away = host.getVisibility() != View.VISIBLE && !covered;

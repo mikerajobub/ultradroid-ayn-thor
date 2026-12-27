@@ -108,6 +108,7 @@ namespace ThorCompanion
         const float ZoomScale = 0.75f;
         static JObject zoomed; // the view already adjusted: the app makes a new one when its settings change
         static float appZoom;  // what the app gave that view
+        static bool appRotate;
 
         static void ZoomOut(JObject view)
         {
@@ -115,10 +116,13 @@ namespace ThorCompanion
             if (zoomed == null || !JNI.IsSameObject(view, zoomed))
             {
                 appZoom = JNI.GetField<float>(view, zoom);
+                appRotate = JNI.GetField<bool>(view, JNI.GetFieldID(Keep(JNI.GetObjectClass(view)), "rotateWithPlayer", "Z"));
                 if (zoomed != null) JNI.DeleteGlobalRef(zoomed);
                 zoomed = JNI.NewGlobalRef<JObject>(view);
             }
             JNI.SetField(view, zoom, appZoom * ZoomScale * Settings.MapZoom);
+            JNI.SetField(view, JNI.GetFieldID(Keep(JNI.GetObjectClass(view)), "rotateWithPlayer", "Z"),
+                appRotate && Settings.MapRotate);
         }
 
         static void SetColor(JObject paint, int color) =>
@@ -197,12 +201,14 @@ namespace ThorCompanion
                     new JValue(cx + r * MathF.Cos(b)), new JValue(cy + r * MathF.Sin(b)), new JValue(pen));
             }
 
-            // The view cone's two sides. It points up, because the map turns with the player.
+            // The view cone's two sides. It points up while the map turns with the player, else where they face.
+            float heading = ScreenCurtain.NorthUp
+                ? JNI.GetField<float>(view, JNI.GetFieldID(viewType, "dyaw", "F")) : 0f;
             float reach = u * 0.42f;
             JNI.CallVoidMethod(pen, setColor, new JValue(unchecked((int)0x70FF9A20)));
             foreach (float side in new[] { -1f, 1f })
             {
-                float a = (-90f + side * lastFov / 2f) * MathF.PI / 180f;
+                float a = (-90f + heading + side * lastFov / 2f) * MathF.PI / 180f;
                 JNI.CallVoidMethod(canvas, line, new JValue(cx), new JValue(cy),
                     new JValue(cx + reach * MathF.Cos(a)), new JValue(cy + reach * MathF.Sin(a)), new JValue(pen));
             }

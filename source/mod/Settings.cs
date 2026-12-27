@@ -16,6 +16,7 @@ namespace ThorCompanion
     {
         public static float Aim = 0.4f, LookX = 1f, LookY = 1f, MapZoom = 1f, DotSize = 1f, MarkerSize = 1f;
         public static int MarkerStyle, MarkerColor = unchecked((int)0xFFFFAA00);
+        public static bool MapRotate = true;
 
         static readonly Java java = new Java();
         static readonly List<JObject> refs = new List<JObject>();
@@ -44,8 +45,31 @@ namespace ThorCompanion
                 MarkerSize = Read("markSize") / 100f;
                 MarkerStyle = Read("markStyle");
                 MarkerColor = Read("markColor");
+                MapRotate = Read("mapRotate") != 0;
             }
             catch (Exception e) { failed = true; log.Warning("Sliders unavailable: " + e); }
+            finally { RadarStyle.Release(refs); java.Release(); }
+        }
+
+        // Shows the top screen's Unity card on the bottom one, or takes it away again.
+        public static void Card(bool on, MelonLogger.Instance log)
+        {
+            if (failed) return;
+            try
+            {
+                if (panel == null && !Load(log)) return;
+                if (!on)
+                {
+                    log.Msg($"Unity card: {Read("cardFrames")} frames mirrored");
+                    JNI.CallStaticVoidMethod(panel, JNI.GetStaticMethodID(panel, "cardEnd", "()V"));
+                    return;
+                }
+                var screen = RadarStyle.Screen(refs);
+                if (screen != null)
+                    JNI.CallStaticVoidMethod(panel,
+                        JNI.GetStaticMethodID(panel, "cardStart", "(Ljava/lang/Object;)V"), new JValue(screen));
+            }
+            catch (Exception e) { log.Warning("Could not mirror the Unity card: " + e.Message); }
             finally { RadarStyle.Release(refs); java.Release(); }
         }
 

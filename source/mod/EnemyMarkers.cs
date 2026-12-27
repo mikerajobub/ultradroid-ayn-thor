@@ -178,7 +178,7 @@ namespace ThorCompanion
                 float x = (wx - minX) * scale, y = (wz - minZ) * scale, half = cells * Art / 2f;
                 JNI.CallMethod<int>(canvas, save);
                 JNI.CallVoidMethod(canvas, move, new JValue(x), new JValue(y));
-                JNI.CallVoidMethod(canvas, turn, new JValue(-yaw)); // stay upright while the map turns
+                JNI.CallVoidMethod(canvas, turn, new JValue(Settings.MapRotate ? -yaw : 0f)); // stay upright on screen
                 JNI.CallVoidMethod(canvas, zoom, new JValue(cell / Art), new JValue(cell / Art));
                 JNI.CallVoidMethod(canvas, blit, new JValue(sprite), new JValue(-half), new JValue(-half), new JValue(pen));
                 JNI.CallVoidMethod(canvas, restore);

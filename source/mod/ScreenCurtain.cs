@@ -17,6 +17,8 @@ namespace ThorCompanion
         const float Delay = 0.35f;     // let the main menu draw its first elements
         const float Opening = 0.9f;    // seconds
         const int Black = unchecked((int)0xFF000000);
+        const int CardColour = unchecked((int)0xFF231F20); // the game's splash background
+        public static bool NorthUp => !Settings.MapRotate;
 
         static readonly Java java = new Java();
         // Kept between passes: the view's own shading, and our picture with the shader that shows it.
@@ -25,6 +27,7 @@ namespace ThorCompanion
         static bool closed, failed, hadControl, booted;
         static string scene = "", drawn = "";
         static IntroViolenceScreen intro;
+        static bool card;              // the top screen's Unity card is being copied
 
         // Level start: the pentagram winds up while the telemetry is held back, then the minimap assembles.
         const float WindUp = 1f;       // seconds of spinning faster
@@ -75,6 +78,8 @@ namespace ThorCompanion
             try { Splash(true); } // the Unity card
             catch (Exception e) { log.Warning("Could not cover the bottom screen yet: " + e.Message); }
             finally { java.Release(); }
+            Settings.Card(true, log);
+            card = true;
         }
 
         public static void Update(MelonLogger.Instance log, bool mapReady)
@@ -91,6 +96,7 @@ namespace ThorCompanion
                 var stats = inLevel && !waiting ? StatsManager.Instance : null;
                 if (stats == null || !stats.infoSent) finishedSince = -1f;
                 else if (finishedSince < 0f) { finishedSince = now; log.Msg("Scoreboard: spinning the pentagram"); }
+                if (card && (booted || Stage() != "unity")) { card = false; Settings.Card(false, log); }
                 // While covered, redraw as soon as what the game shows changes.
                 var want = busy ? Stage() : drawn;
                 if (busy && want != drawn) nextCheck = 0f;
@@ -120,7 +126,7 @@ namespace ThorCompanion
                 bool mapShowing = inLevel && !HideMap && !closed && nm != null && nm.activated && !nm.dead && Time.timeScale > 0.01f;
                 if (mapShowing)
                 {
-                    if (now >= nextSpin) { nextSpin = now + 1f / 20f; RadarStyle.Spin(log); } // the faded one behind the map
+                    if (now >= nextSpin) { nextSpin = now + 1f / (NorthUp ? 30f : 20f); RadarStyle.Spin(log); } // the faded one behind the map
                     return;
                 }
                 if (now < nextFrame) return;
@@ -281,7 +287,8 @@ namespace ThorCompanion
             var back = scratch;
             var canvas = java.Canvas(back);
             var pen = java.New(paintType, "()V");
-            JNI.CallVoidMethod(canvas, Java.Method(canvasType, "drawColor", "(I)V"), new JValue(Black));
+            JNI.CallVoidMethod(canvas, Java.Method(canvasType, "drawColor", "(I)V"),
+                new JValue(stage == "unity" ? CardColour : Black));
 
             float top = (h - w * 9f / 16f) / 2f; // the game's picture is 16:9; keep it that shape
             var area = java.New("android/graphics/RectF", "(FFFF)V",
@@ -306,7 +313,7 @@ namespace ThorCompanion
                 Image(Art(ref warning, "violence1.png"), int.Parse(parts[0]) / 20f);
                 Image(Art(ref warningRed, "violence2.png"), int.Parse(parts[1]) / 20f);
             }
-            else if (stage == "unity" || stage == "load")
+            else if (stage == "load")
             {
                 var font = HudFont();
                 if (font != null)
@@ -318,8 +325,8 @@ namespace ThorCompanion
                 float size = Math.Min(w, h) * 0.055f;
                 JNI.CallVoidMethod(pen, Java.Method(paintType, "setTextSize", "(F)V"), new JValue(size));
                 JNI.CallVoidMethod(canvas, Java.Method(canvasType, "drawText", "(Ljava/lang/String;FFLandroid/graphics/Paint;)V"),
-                    new JValue(java.Text(stage == "unity" ? "MADE WITH UNITY" : "LOADING")),
-                    new JValue(w / 2f), new JValue(stage == "unity" ? h * 0.66f : h / 2f + size * 0.35f), new JValue(pen));
+                    new JValue(java.Text("LOADING")),
+                    new JValue(w / 2f), new JValue(h / 2f + size * 0.35f), new JValue(pen));
             }
 
             var front = java.Canvas(picture);
