@@ -97,7 +97,25 @@ namespace ThorCompanion
             SetColor(Field(refs, view, "ringPaint", "Landroid/graphics/Paint;"), 0);
             SetColor(Field(refs, view, "conePaint", "Landroid/graphics/Paint;"), 0);
             Overlay(view, fov);
+            ZoomOut(view);
             return true;
+        }
+
+        // Shows more of the level than the app's zoom setting does, then applies the player's zoom slider.
+        const float ZoomScale = 0.75f;
+        static JObject zoomed; // the view already adjusted: the app makes a new one when its settings change
+        static float appZoom;  // what the app gave that view
+
+        static void ZoomOut(JObject view)
+        {
+            var zoom = JNI.GetFieldID(Keep(JNI.GetObjectClass(view)), "zoom", "F");
+            if (zoomed == null || !JNI.IsSameObject(view, zoomed))
+            {
+                appZoom = JNI.GetField<float>(view, zoom);
+                if (zoomed != null) JNI.DeleteGlobalRef(zoomed);
+                zoomed = JNI.NewGlobalRef<JObject>(view);
+            }
+            JNI.SetField(view, zoom, appZoom * ZoomScale * Settings.MapZoom);
         }
 
         static void SetColor(JObject paint, int color) =>

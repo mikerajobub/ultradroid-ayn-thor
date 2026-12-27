@@ -1,4 +1,4 @@
-// The player's sliders: aim assist strength and look speed. They are drawn on the bottom screen by a small
+// The player's sliders: aim assist strength, look speed, map zoom and enemy dot size. They are drawn on the bottom screen by a small
 // Java helper (panel/ThorPanel.java, shipped as thorpanel.dex beside the mod) and read back here. Look speed
 // is applied by scaling how far the game's own camera moved the view in a frame.
 using System;
@@ -14,7 +14,7 @@ namespace ThorCompanion
 {
     static class Settings
     {
-        public static float Aim = 0.4f, LookX = 1f, LookY = 1f;
+        public static float Aim = 0.4f, LookX = 1f, LookY = 1f, MapZoom = 1f, DotSize = 1f;
 
         static readonly Java java = new Java();
         static readonly List<JObject> refs = new List<JObject>();
@@ -36,6 +36,8 @@ namespace ThorCompanion
                 Aim = Read("aim") / 100f;
                 LookX = Read("sensX") / 100f;
                 LookY = Read("sensY") / 100f;
+                MapZoom = Read("mapZoom") / 100f;
+                DotSize = Read("dotSize") / 100f;
             }
             catch (Exception e) { failed = true; log.Warning("Sliders unavailable: " + e); }
             finally { RadarStyle.Release(refs); java.Release(); }

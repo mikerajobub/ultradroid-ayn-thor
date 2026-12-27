@@ -22,7 +22,7 @@ affiliated with New Blood Interactive or the port's author. Please support the d
 - Bottom screen: whole-level map, radar with a different marker per enemy tier, health, stamina, speed, weapon
 - Loading animations (plus the boot video with the PC build), a spinning pentagram while loading and on the scoreboard
 - **SETTINGS** on the bottom screen (while paused or in a menu): aim assist strength, and separate left/right
-  and up/down look speed
+  and up/down look speed, map zoom and enemy dot size
 - Aim assist that turns the camera smoothly toward enemies instead of locking the guns on (it narrows the game's
   own auto-aim), plus punch assist
 - Below 80% on the aim slider the help gets looser: the first lock can land off the mark and the view trails

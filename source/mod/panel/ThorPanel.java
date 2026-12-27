@@ -24,7 +24,7 @@ import java.lang.reflect.Field;
  * pause); during play the screen ignores touch, as before.
  */
 public final class ThorPanel {
-    private static volatile int aim = 40, sensX = 100, sensY = 100;
+    private static volatile int aim = 40, sensX = 100, sensY = 100, mapZoom = 100, dotSize = 100;
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static Presentation screen;
     private static TextView button;
@@ -35,6 +35,8 @@ public final class ThorPanel {
     public static int aim() { return aim; }
     public static int sensX() { return sensX; }
     public static int sensY() { return sensY; }
+    public static int mapZoom() { return mapZoom; }
+    public static int dotSize() { return dotSize; }
 
     public static void attach(final Object presentation) {
         ui.post(new Runnable() {
@@ -87,6 +89,8 @@ public final class ThorPanel {
         aim = saved.getInt("aim", 40);
         sensX = saved.getInt("sensX", 100);
         sensY = saved.getInt("sensY", 100);
+        mapZoom = saved.getInt("mapZoom", 100);
+        dotSize = saved.getInt("dotSize", 100);
         try { font = Typeface.createFromAsset(context.getAssets(), "vcr_osd_mono.ttf"); }
         catch (RuntimeException e) { font = Typeface.MONOSPACE; }
 
@@ -98,6 +102,8 @@ public final class ThorPanel {
         slider("AIM ASSIST", "aim", aim, 0, 100);
         slider("LOOK SPEED  LEFT / RIGHT", "sensX", sensX, 25, 250);
         slider("LOOK SPEED  UP / DOWN", "sensY", sensY, 25, 250);
+        slider("MAP ZOOM", "mapZoom", mapZoom, 50, 200);
+        slider("ENEMY DOT SIZE", "dotSize", dotSize, 50, 200);
         panel.setVisibility(View.GONE);
 
         button = text("SETTINGS", 18);
@@ -128,7 +134,9 @@ public final class ThorPanel {
                 label.setText(title + "   " + now + "%");
                 if (key.equals("aim")) aim = now;
                 else if (key.equals("sensX")) sensX = now;
-                else sensY = now;
+                else if (key.equals("sensY")) sensY = now;
+                else if (key.equals("mapZoom")) mapZoom = now;
+                else dotSize = now;
                 saved.edit().putInt(key, now).apply();
             }
             public void onStartTrackingTouch(SeekBar b) { }

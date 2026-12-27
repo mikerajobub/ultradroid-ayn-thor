@@ -174,6 +174,7 @@ namespace ThorCompanion
                 // World units per art pixel: fodder gets fatter pixels so it is still easy to see.
                 // Art sizes (with outline): fodder 5, standard 7, heavy 9, supreme and skull 11 cells.
                 float cell = (kind == EnemySprites.Skull ? 0.8f : cells <= 5 ? 1.0f : cells <= 7 ? 0.75f : cells <= 9 ? 0.65f : 0.6f) * scale;
+                cell *= Settings.DotSize / Settings.MapZoom; // same size on screen at any zoom
                 float x = (wx - minX) * scale, y = (wz - minZ) * scale, half = cells * Art / 2f;
                 JNI.CallMethod<int>(canvas, save);
                 JNI.CallVoidMethod(canvas, move, new JValue(x), new JValue(y));
