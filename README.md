@@ -25,7 +25,9 @@ affiliated with New Blood Interactive or the port's author. Please support the d
   Start and exit are marked; secret places stay off the map until you find them; terminals, checkpoints, weapons,
   items and taken secrets get icons. Tap the middle of the map for the whole explored area (drag to move around it), or **i** for help.
   Unexplored ground is a gray mass of moaning faces that fades into black, closed doors stop the reveal, and floors at other heights stay out of focus
-  until you land at that level.
+  until you land at that level. Pits show as hazard stripes, and the unfolded map
+  zooms by pinching or with its + and - buttons.
+- A quick 3, 2, 1 countdown after leaving the pause menu, and a slower weapon wheel (half the game's speed for it)
 - **SETTINGS** on the bottom screen (while paused or in a menu): aim assist strength, and separate left/right
   and up/down look speed, map zoom, map rotation, enemy dot size,
   and the target marker's size, shape and color

@@ -114,6 +114,14 @@ namespace ThorCompanion
             text.Dispose();
         }
 
+        public static void MapPits(string lines)
+        {
+            if (explorer == null) return;
+            var text = JNI.NewString(lines);
+            Tell("setPits", "(Ljava/lang/String;)V", new JValue(text));
+            text.Dispose();
+        }
+
         public static void MapLayer(int index) => Tell("setLayer", "(I)V", new JValue(index));
 
         // The picture of a map icon; the caller releases it.

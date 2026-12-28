@@ -24,7 +24,7 @@ import java.lang.reflect.Field;
  * pause); during play the screen ignores touch, as before.
  */
 public final class ThorPanel {
-    private static volatile int aim = 40, sensX = 100, sensY = 100, mapZoom = 100, dotSize = 100, markSize = 100, markStyle = 0, markColor = 0, mapRotate = 1;
+    private static volatile int aim = 40, sensX = 100, sensY = 100, mapZoom = 85, dotSize = 100, markSize = 100, markStyle = 0, markColor = 0, mapRotate = 1;
     private static final int[] COLORS = { 0xFFFFAA00, 0xFFFF3030, 0xFFFFE640, 0xFF40FF60, 0xFF00F6FF, 0xFFFF4AD0, 0xFFFFFFFF };
     private static final int STYLES = 4, PIXELS = 48;
     private static final android.widget.ImageView[] styleViews = new android.widget.ImageView[STYLES];
@@ -103,7 +103,9 @@ public final class ThorPanel {
         aim = saved.getInt("aim", 40);
         sensX = saved.getInt("sensX", 100);
         sensY = saved.getInt("sensY", 100);
-        mapZoom = saved.getInt("mapZoom", 100);
+        if (!saved.getBoolean("zoom85", false))
+            saved.edit().putBoolean("zoom85", true).putInt("mapZoom", 85).apply();
+        mapZoom = saved.getInt("mapZoom", 85);
         dotSize = saved.getInt("dotSize", 100);
         markSize = saved.getInt("markSize", 100);
         mapRotate = saved.getInt("mapRotate", 1);
@@ -397,6 +399,7 @@ public final class ThorPanel {
             android.view.Choreographer.getInstance().postFrameCallback(this);
             try {
                 Object view = field(screen, "map");
+                Feed.guard(view.getClass().getClassLoader());
                 Fog.minimap((View) view);
                 Field brush = view.getClass().getDeclaredField("bmpPaint");
                 brush.setAccessible(true);

@@ -36,6 +36,8 @@ public final class Explorer {
     private static int width, height, left, top, right, bottom;           // and the box round them
     private static String geometry = "";
     // One layer per height. The one stood on is drawn sharp; the floors of the others show through out of focus.
+    private static final ArrayList<float[]> pits = new ArrayList<>();     // as layers: floor that is a pit
+    private static boolean[] pit;
     private static final ArrayList<float[]> layers = new ArrayList<>();   // floor rectangles x0, z0, x1, z1, ...
     private static final java.util.HashMap<Integer, byte[]> masks = new java.util.HashMap<>();
     private static final java.util.HashMap<Integer, Integer> applied = new java.util.HashMap<>();
@@ -56,6 +58,8 @@ public final class Explorer {
         shown = null;
         geometry = "";
         layers.clear();
+        pits.clear();
+        pit = null;
         masks.clear();
         applied.clear();
         layer = 0;
@@ -75,6 +79,37 @@ public final class Explorer {
     }
 
     public static synchronized void setLayer(int index) { layer = index; }
+
+    static synchronized boolean hasLayout() { return !layers.isEmpty(); }
+
+    // One line per layer, as setLayers takes them: the parts of its floor that are really pits.
+    public static synchronized void setPits(String text) {
+        pits.clear();
+        for (String line : text.split("\n")) {
+            String[] v = line.trim().split(" ");
+            float[] rects = new float[Math.max(v.length - 2, 0)];
+            for (int i = 2; i < v.length; i++) rects[i - 2] = Float.parseFloat(v[i]);
+            pits.add(rects);
+        }
+    }
+
+    private static void markPits() {
+        pit = new boolean[width * height];
+        if (layer >= pits.size()) return;
+        float[] r = pits.get(layer);
+        for (int i = 0; i + 3 < r.length; i += 4) {
+            int x0 = Math.max((int) ((r[i] - minX) * ppu), 0), x1 = Math.min((int) Math.ceil((r[i + 2] - minX) * ppu), width);
+            int y0 = Math.max((int) ((r[i + 1] - minZ) * ppu), 0), y1 = Math.min((int) Math.ceil((r[i + 3] - minZ) * ppu), height);
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++) pit[y * width + x] = true;
+        }
+    }
+
+    // What shows of a seen pixel: pit floor is striped like a hazard. (The reveal still reads it as floor.)
+    private static int paint(int x, int y, int at) {
+        if (pit == null || !pit[at] || fullPx[at] != FLOOR) return fullPx[at];
+        return Math.floorMod(x + y, 12) < 6 ? 0xFFC8901A : 0xFF140A04;
+    }
 
     public static synchronized void explore(float x, float z, float radius) {
         float[] spot = { x, z, radius };
@@ -129,6 +164,7 @@ public final class Explorer {
             for (float[] spot : explored) light(spot);
         }
         cover = others();
+        markPits();
         shown = masks.get(layer);
         if (shown == null) masks.put(layer, shown = new byte[width * height]);
         // landing on a layer brings into focus what had been in range of it from elsewhere
@@ -137,7 +173,7 @@ public final class Explorer {
         if (!explored.isEmpty()) reveal(explored.get(explored.size() - 1), false); // a secret place may be new
         applied.put(layer, explored.size());
         for (int y = 0, i = 0; y < height; y++)
-            for (int x = 0; x < width; x++, i++) seenPx[i] = shown[i] != 0 ? fullPx[i] : ghost(x, y);
+            for (int x = 0; x < width; x++, i++) seenPx[i] = shown[i] != 0 ? paint(x, y, i) : ghost(x, y);
         seenPx[0] = fullPx[0]; // the "styled" mark
         seen = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         seen.setPixels(seenPx, 0, width, 0, 0, width, height);
@@ -276,7 +312,7 @@ public final class Explorer {
         for (int i = 0; i < tail; i++) {
             int x = queue[i] % w + x0, y = queue[i] / w + y0, at = y * width + x;
             shown[at] = 1;
-            if (draw) seenPx[at] = fullPx[at];
+            if (draw) seenPx[at] = paint(x, y, at);
             left = Math.min(left, x); right = Math.max(right, x);
             top = Math.min(top, y); bottom = Math.max(bottom, y);
         }
@@ -368,7 +404,7 @@ public final class Explorer {
                 + "The start (green flag) and the exit (red X) are marked from the beginning.\n\n"
                 + "Secret places stay off the map until you find them. A secret you take is marked with a pink star. "
                 + "Terminals, checkpoints, weapons and items are marked once you have been near.\n\n"
-                + "Tap the middle of the map to unfold the whole of what you have explored. Drag it to move around. Tap again to fold it.\n\n"
+                + "Tap the middle of the map to unfold the whole of what you have explored. Drag it to move around, and pinch or use + and - to zoom. Tap again to fold it.\n\n"
                 + "TAP TO CLOSE");
         text.setTypeface(font);
         text.setTextSize(17);
@@ -400,7 +436,7 @@ public final class Explorer {
         }
         info.setVisibility(covered || overview.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         zone.setVisibility(inLevel && !covered && !menuOpen ? View.VISIBLE : View.GONE);
-        if (covered || !inLevel) {
+        if (covered || !inLevel || menuOpen) {
             overview.setVisibility(View.GONE);
             if (covered) note.setVisibility(View.GONE);
         }
@@ -409,6 +445,7 @@ public final class Explorer {
     private static void unfold(boolean open) {
         if (open) {
             overview.panX = overview.panY = 0f; // it opens showing everything
+            overview.zoom = 1f;
             overview.setVisibility(View.VISIBLE);
             overview.setScaleX(0.3f);
             overview.setScaleY(0.3f);
@@ -441,8 +478,29 @@ public final class Explorer {
 
         private float x0, x1, z0, z1;
         private float panX, panY, reachX, reachY; // how far it has been dragged, and may be
-        private float downX, downY, lastX, lastY;
-        private boolean dragging;
+        private float downX, downY, lastX, lastY, meX, meY; // me: where the player was last drawn
+        private boolean dragging, pinched;
+        private float zoom = 1f, gap;      // how far it is zoomed in; the distance between two fingers
+        private int press;                 // 1 the + button, -1 the - button
+        private final Paint button = new Paint();
+
+        // Zooms about the middle of the screen, keeping what is there in place.
+        private void zoomBy(float by) {
+            float next = Math.max(1f, Math.min(6f, zoom * by)), k = next / zoom;
+            float mex = meX - getWidth() / 2f, mey = meY - getHeight() / 2f;
+            panX = mex - (mex - panX) * k;
+            panY = mey - (mey - panY) * k;
+            zoom = next;
+            invalidate();
+        }
+
+        // Which of the two buttons, bottom right, is under a point of this view.
+        private int buttonAt(float x, float y) {
+            if (x < getWidth() - 150f) return 0;
+            if (y > getHeight() - 170f && y < getHeight() - 40f) return -1;
+            if (y > getHeight() - 310f && y <= getHeight() - 180f) return 1;
+            return 0;
+        }
 
         // A finger that moves drags the map; one that stays put folds it.
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -451,9 +509,22 @@ public final class Explorer {
                 case MotionEvent.ACTION_DOWN:
                     downX = lastX = x;
                     downY = lastY = y;
-                    dragging = false;
+                    dragging = pinched = false;
+                    press = buttonAt(e.getX(), e.getY());
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    pinched = true;
+                    press = 0;
+                    gap = spread(e);
                     return true;
                 case MotionEvent.ACTION_MOVE:
+                    if (e.getPointerCount() > 1) {
+                        float apart = spread(e);
+                        if (gap > 10f && apart > 10f) zoomBy(apart / gap);
+                        gap = apart;
+                        return true;
+                    }
+                    if (pinched || press != 0) return true; // a lifted pinch or a button does not drag
                     if (!dragging && Math.hypot(x - downX, y - downY) > ViewConfiguration.get(getContext()).getScaledTouchSlop())
                         dragging = true;
                     if (dragging) {
@@ -465,11 +536,16 @@ public final class Explorer {
                     lastY = y;
                     return true;
                 case MotionEvent.ACTION_UP:
-                    if (!dragging) performClick();
+                    if (press != 0) { if (buttonAt(e.getX(), e.getY()) == press) zoomBy(press > 0 ? 1.5f : 1f / 1.5f); }
+                    else if (!dragging && !pinched) performClick();
                     return true;
                 default:
                     return true;
             }
+        }
+
+        private static float spread(MotionEvent e) {
+            return (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
         }
 
         private void include(float x, float z, float r) {
@@ -496,7 +572,7 @@ public final class Explorer {
                 }
                 for (float[] icon : icons) include(icon[1], icon[2], 6f);
                 // all of it inside the circle
-                float scale = 1.7f * radius / (float) Math.hypot(Math.max(x1 - x0, 220f), Math.max(z1 - z0, 190f));
+                float scale = 1.7f * radius / (float) Math.hypot(Math.max(x1 - x0, 220f), Math.max(z1 - z0, 190f)) * zoom;
                 // far enough to bring any edge of the map to the middle
                 reachX = Math.max((x1 - x0) * scale / 2f, 200f);
                 reachY = Math.max((z1 - z0) * scale / 2f, 200f);
@@ -514,6 +590,8 @@ public final class Explorer {
                     matrix.postTranslate(cx + (spot[1] - mx) * scale, cy - (spot[2] - mz) * scale);
                     c.drawBitmap(b, matrix, pixels);
                 }
+                meX = cx + (playerX - mx) * scale;
+                meY = cy - (playerZ - mz) * scale;
                 Path me = new Path();
                 me.moveTo(0, -24); me.lineTo(17, 18); me.lineTo(0, 9); me.lineTo(-17, 18); me.close();
                 c.save();
@@ -523,6 +601,14 @@ public final class Explorer {
                 c.restore();
             }
             c.drawText("EXPLORED MAP", w / 2f, 54, words);
+            for (int sign = 1; sign >= -1; sign -= 2) { // the zoom buttons, where buttonAt looks for them
+                float bx = w - 85f, by = sign > 0 ? h - 245f : h - 105f;
+                button.setColor(0xE00B0504);
+                c.drawCircle(bx, by, 56f, button);
+                button.setColor(press == sign ? 0xFFF2E6D0 : 0xFFFF6A1A);
+                c.drawRect(bx - 28f, by - 6f, bx + 28f, by + 6f, button);
+                if (sign > 0) c.drawRect(bx - 6f, by - 28f, bx + 6f, by + 28f, button);
+            }
             c.drawText("DRAG TO MOVE, TAP TO FOLD", w / 2f, h - 26, words);
             postInvalidateDelayed(50);
         }

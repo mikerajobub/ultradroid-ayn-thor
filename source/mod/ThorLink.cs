@@ -300,6 +300,8 @@ namespace ThorCompanion
                     "[" + string.Join(",", v, 2, v.Length - 2) + "]"));
             }
             Settings.MapLayers(lines);
+            var pits = Path.ChangeExtension(file, ".pits");
+            Settings.MapPits(File.Exists(pits) ? File.ReadAllText(pits) : "");
         }
 
         void LoadFloor()

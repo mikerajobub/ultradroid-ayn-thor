@@ -49,6 +49,7 @@ namespace ThorCompanion
         public override void OnSceneWasLoaded(int buildIndex, string sceneName)
         {
             maxHp.Clear();
+            Countdown.Cancel();
             link?.NewScene();
         }
 
@@ -74,7 +75,11 @@ namespace ThorCompanion
         }
 
         // After the camera has moved, so the marker does not trail behind it.
-        public override void OnLateUpdate() => TargetMarker.Update(LoggerInstance);
+        public override void OnLateUpdate()
+        {
+            TargetMarker.Update(LoggerInstance);
+            Countdown.LateUpdate(LoggerInstance);
+        }
 
         public override void OnDeinitializeMelon() { udp?.Close(); link?.Stop(); }
 
