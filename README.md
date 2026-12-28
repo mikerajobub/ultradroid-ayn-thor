@@ -23,7 +23,7 @@ affiliated with New Blood Interactive or the port's author. Please support the d
 - Loading animations (plus the boot video with the PC build), a spinning pentagram while loading and on the scoreboard
 - **Map memory**: the minimap starts dark and shows only what you have been near (inside the pentagram's ring).
   Start and exit are marked; secret places stay off the map until you find them; terminals, checkpoints, weapons,
-  items and taken secrets get icons. Tap the middle of the map for the whole explored area, or **i** for help.
+  items and taken secrets get icons. Tap the middle of the map for the whole explored area (drag to move around it), or **i** for help.
   Unexplored ground is a gray mass of moaning faces that fades into black, closed doors stop the reveal, and floors at other heights stay out of focus
   until you land at that level.
 - **SETTINGS** on the bottom screen (while paused or in a menu): aim assist strength, and separate left/right

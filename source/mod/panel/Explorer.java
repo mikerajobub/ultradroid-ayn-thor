@@ -13,7 +13,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -319,7 +321,8 @@ public final class Explorer {
 
     // ---------------------------------------------------------------- overview and note
 
-    private static View zone, overview, note, info;
+    private static View zone, note, info;
+    private static Overview overview;
     private static boolean atTop = true; // where the "i" sits: the corner in menus, under the weapon box in a level
 
     static void attach(Presentation screen, Typeface font) {
@@ -365,7 +368,7 @@ public final class Explorer {
                 + "The start (green flag) and the exit (red X) are marked from the beginning.\n\n"
                 + "Secret places stay off the map until you find them. A secret you take is marked with a pink star. "
                 + "Terminals, checkpoints, weapons and items are marked once you have been near.\n\n"
-                + "Tap the middle of the map to unfold the whole of what you have explored. Tap again to fold it.\n\n"
+                + "Tap the middle of the map to unfold the whole of what you have explored. Drag it to move around. Tap again to fold it.\n\n"
                 + "TAP TO CLOSE");
         text.setTypeface(font);
         text.setTextSize(17);
@@ -405,6 +408,7 @@ public final class Explorer {
 
     private static void unfold(boolean open) {
         if (open) {
+            overview.panX = overview.panY = 0f; // it opens showing everything
             overview.setVisibility(View.VISIBLE);
             overview.setScaleX(0.3f);
             overview.setScaleY(0.3f);
@@ -436,6 +440,37 @@ public final class Explorer {
         }
 
         private float x0, x1, z0, z1;
+        private float panX, panY, reachX, reachY; // how far it has been dragged, and may be
+        private float downX, downY, lastX, lastY;
+        private boolean dragging;
+
+        // A finger that moves drags the map; one that stays put folds it.
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            float x = e.getRawX(), y = e.getRawY();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = lastX = x;
+                    downY = lastY = y;
+                    dragging = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging && Math.hypot(x - downX, y - downY) > ViewConfiguration.get(getContext()).getScaledTouchSlop())
+                        dragging = true;
+                    if (dragging) {
+                        panX = Math.max(-reachX, Math.min(reachX, panX + x - lastX));
+                        panY = Math.max(-reachY, Math.min(reachY, panY + y - lastY));
+                        invalidate();
+                    }
+                    lastX = x;
+                    lastY = y;
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!dragging) performClick();
+                    return true;
+                default:
+                    return true;
+            }
+        }
 
         private void include(float x, float z, float r) {
             x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r);
@@ -450,7 +485,7 @@ public final class Explorer {
                 dark.setShader(Fog.circle(w / 2f, h / 2f, radius));
             }
             Fog.update(); // the fog of war
-            Fog.place(0f, 0f);
+            Fog.place(panX, panY); // the fog moves with the ground
             fog.setShader(Fog.shader);
             c.drawRect(0f, 0f, w, h, fog);
             synchronized (Explorer.class) {
@@ -462,7 +497,10 @@ public final class Explorer {
                 for (float[] icon : icons) include(icon[1], icon[2], 6f);
                 // all of it inside the circle
                 float scale = 1.7f * radius / (float) Math.hypot(Math.max(x1 - x0, 220f), Math.max(z1 - z0, 190f));
-                float cx = w / 2f, cy = h / 2f, mx = (x0 + x1) / 2f, mz = (z0 + z1) / 2f;
+                // far enough to bring any edge of the map to the middle
+                reachX = Math.max((x1 - x0) * scale / 2f, 200f);
+                reachY = Math.max((z1 - z0) * scale / 2f, 200f);
+                float cx = w / 2f + panX, cy = h / 2f + panY, mx = (x0 + x1) / 2f, mz = (z0 + z1) / 2f;
                 if (seen != null) {
                     matrix.setScale(scale / ppu, -scale / ppu);
                     matrix.postTranslate(cx + (minX - mx) * scale, cy - (minZ - mz) * scale);
@@ -485,7 +523,7 @@ public final class Explorer {
                 c.restore();
             }
             c.drawText("EXPLORED MAP", w / 2f, 54, words);
-            c.drawText("TAP TO FOLD", w / 2f, h - 26, words);
+            c.drawText("DRAG TO MOVE, TAP TO FOLD", w / 2f, h - 26, words);
             postInvalidateDelayed(50);
         }
     }
