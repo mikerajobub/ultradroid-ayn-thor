@@ -21,7 +21,6 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 
 public final class Explorer {
-    static final int GRAY = 0xFF45454D; // never seen
     private static final ArrayList<float[]> explored = new ArrayList<>(); // x, z, radius in world units
     private static final ArrayList<float[]> icons = new ArrayList<>();    // kind, x, z
     private static Bitmap full, seen;                                     // the whole styled map, and what shows
@@ -360,7 +359,7 @@ public final class Explorer {
 
         TextView text = new TextView(context);
         text.setText("MAP MEMORY\n\n"
-                + "The map starts under gray fog. You clear it by moving: what is inside the pentagram's ring and not behind a closed door is remembered. "
+                + "The map starts under a gray fog of tortured souls. You clear it by moving: what is inside the pentagram's ring and not behind a closed door is remembered. "
             + "Floors at other heights show out of focus until you land at that level. "
                 + "The ring is your reveal radius, and it grows and shrinks with MAP ZOOM so it always shows the true range.\n\n"
                 + "The start (green flag) and the exit (red X) are marked from the beginning.\n\n"
@@ -423,6 +422,8 @@ public final class Explorer {
     private static final class Overview extends View {
         private final Paint pixels = new Paint(), words = new Paint(), arrow = new Paint();
         private final Matrix matrix = new Matrix();
+        private final Paint fog = new Paint(), dark = new Paint();
+        private int darkened; // the size the black circle was made for
 
         Overview(Context context, Typeface font) {
             super(context);
@@ -443,7 +444,15 @@ public final class Explorer {
 
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
-            c.drawColor(GRAY); // the fog of war
+            float radius = Math.min(w, h) / 2f;
+            if (darkened != w * 10000 + h) {
+                darkened = w * 10000 + h;
+                dark.setShader(Fog.circle(w / 2f, h / 2f, radius));
+            }
+            Fog.update(); // the fog of war
+            Fog.place(0f, 0f);
+            fog.setShader(Fog.shader);
+            c.drawRect(0f, 0f, w, h, fog);
             synchronized (Explorer.class) {
                 x0 = x1 = playerX; z0 = z1 = playerZ;
                 if (right > left && ppu > 0) {
@@ -451,13 +460,15 @@ public final class Explorer {
                     include(minX + right / ppu, minZ + bottom / ppu, 0f);
                 }
                 for (float[] icon : icons) include(icon[1], icon[2], 6f);
-                float scale = 0.9f * Math.min(w / Math.max(x1 - x0, 220f), (h - 120) / Math.max(z1 - z0, 190f));
+                // all of it inside the circle
+                float scale = 1.7f * radius / (float) Math.hypot(Math.max(x1 - x0, 220f), Math.max(z1 - z0, 190f));
                 float cx = w / 2f, cy = h / 2f, mx = (x0 + x1) / 2f, mz = (z0 + z1) / 2f;
                 if (seen != null) {
                     matrix.setScale(scale / ppu, -scale / ppu);
                     matrix.postTranslate(cx + (minX - mx) * scale, cy - (minZ - mz) * scale);
                     c.drawBitmap(seen, matrix, pixels);
                 }
+                c.drawRect(0f, 0f, w, h, dark);
                 for (float[] spot : icons) {
                     Bitmap b = icon((int) spot[0]);
                     matrix.setTranslate(-b.getWidth() / 2f, -b.getHeight() / 2f);

@@ -397,6 +397,7 @@ public final class ThorPanel {
             android.view.Choreographer.getInstance().postFrameCallback(this);
             try {
                 Object view = field(screen, "map");
+                Fog.minimap((View) view);
                 Field brush = view.getClass().getDeclaredField("bmpPaint");
                 brush.setAccessible(true);
                 if (!(brush.get(view) instanceof SteadyPaint)) brush.set(view, new SteadyPaint());
