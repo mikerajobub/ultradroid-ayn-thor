@@ -50,6 +50,7 @@ namespace ThorCompanion
         {
             maxHp.Clear();
             Countdown.Cancel();
+            MapPause.Cancel();
             link?.NewScene();
         }
 
@@ -78,6 +79,7 @@ namespace ThorCompanion
         public override void OnLateUpdate()
         {
             TargetMarker.Update(LoggerInstance);
+            MapPause.LateUpdate(LoggerInstance);
             Countdown.LateUpdate(LoggerInstance);
         }
 

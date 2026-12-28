@@ -5,4 +5,5 @@ $mods = "/sdcard/MelonLoader/com.aarongamingdev.ULTRAKILLF/Mods"
 & $Adb push "$PSScriptRoot\device\ThorCompanionMod.dll" "$mods/"
 & $Adb push "$PSScriptRoot\device\thorpanel.dex" "$mods/"
 & $Adb push "$PSScriptRoot\device\floors" "$mods/"
+& $Adb push "$PSScriptRoot\device\enemyicons" "$mods/"
 if (Test-Path "$PSScriptRoot\device\splash") { & $Adb push "$PSScriptRoot\device\splash" "$mods/" }

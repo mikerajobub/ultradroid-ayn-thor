@@ -30,14 +30,22 @@ public final class Explorer {
     private static volatile float playerX, playerZ, playerYaw;
     private static volatile long playerAt;
     private static final ArrayList<float[]> doors = new ArrayList<>();    // closed ones: x0, z0, x1, z1
-    private static final int FLOOR = 0xFF190303, DILATE = 10;            // floor colour; reach into walls, pixels
+    private static final int FLOOR = 0xFF190303, DILATE = 36, WALL = 0xFFFF6A1A;            // floor colour; reach into walls, pixels
     private static int[] fullPx, seenPx;
     private static byte[] shown;                                          // pixels the player has seen
     private static int width, height, left, top, right, bottom;           // and the box round them
     private static String geometry = "";
     // One layer per height. The one stood on is drawn sharp; the floors of the others show through out of focus.
     private static final ArrayList<float[]> pits = new ArrayList<>();     // as layers: floor that is a pit
-    private static boolean[] pit;
+    private static boolean[] pit, sill;
+    private static final ArrayList<int[]> fluids = new ArrayList<>();      // layer, kind, x0, z0, x1, z1, ...
+    private static byte[] fluid;                                          // of the layer stood on
+    private static final ArrayList<int[]> structs = new ArrayList<>();    // layer, x0, z0, x1, z1, ...
+    private static byte[] struct;
+    private static final ArrayList<int[]> walls = new ArrayList<>();      // layer, x0, z0, x1, z1, ...
+    private static byte[] wall;                                           // those that part rooms and halls
+    private static final ArrayList<float[]> sills = new ArrayList<>();    // doorways never yet opened
+    private static volatile boolean open;                                 // the overview is unfolded
     private static final ArrayList<float[]> layers = new ArrayList<>();   // floor rectangles x0, z0, x1, z1, ...
     private static final java.util.HashMap<Integer, byte[]> masks = new java.util.HashMap<>();
     private static final java.util.HashMap<Integer, Integer> applied = new java.util.HashMap<>();
@@ -59,11 +67,19 @@ public final class Explorer {
         geometry = "";
         layers.clear();
         pits.clear();
-        pit = null;
+        pit = sill = null;
+        fluid = null;
+        fluids.clear();
+        struct = null;
+        structs.clear();
+        wall = null;
+        walls.clear();
+        sills.clear();
         masks.clear();
         applied.clear();
         layer = 0;
         lit = null;
+        secretsFound = secretsTotal = 0;
     }
 
     // One line per layer: lowest height, highest, then rectangles.
@@ -105,10 +121,135 @@ public final class Explorer {
         }
     }
 
-    // What shows of a seen pixel: pit floor is striped like a hazard. (The reveal still reads it as floor.)
+    // One line per layer and fluid: layer, kind (water, blood, lava, acid, hot sand), then rectangles.
+    public static synchronized void setFluids(String text) {
+        fluids.clear();
+        for (String line : text.split("\n")) {
+            String[] v = line.trim().split(" ");
+            if (v.length < 6) continue;
+            int[] row = new int[v.length];
+            for (int i = 0; i < v.length; i++) row[i] = (int) Float.parseFloat(v[i]);
+            fluids.add(row);
+        }
+    }
+
+    private static void markFluids() {
+        fluid = new byte[width * height];
+        for (int[] r : fluids) {
+            if (r[0] != layer) continue;
+            for (int i = 2; i + 3 < r.length; i += 4) fill(fluid, r[i], r[i + 1], r[i + 2], r[i + 3], (byte) r[1]);
+        }
+    }
+
+    private static void fill(byte[] into, float wx0, float wz0, float wx1, float wz1, byte kind) {
+        int x0 = Math.max((int) ((wx0 - minX) * ppu), 0), x1 = Math.min((int) Math.ceil((wx1 - minX) * ppu), width);
+        int y0 = Math.max((int) ((wz0 - minZ) * ppu), 0), y1 = Math.min((int) Math.ceil((wz1 - minZ) * ppu), height);
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) into[y * width + x] = kind;
+    }
+
+    // One line per layer: layer, then the floor taken by things standing in rooms.
+    public static synchronized void setStructs(String text) {
+        structs.clear();
+        for (String line : text.split("\n")) {
+            String[] v = line.trim().split(" ");
+            if (v.length < 5) continue;
+            int[] row = new int[v.length];
+            for (int i = 0; i < v.length; i++) row[i] = (int) Float.parseFloat(v[i]);
+            structs.add(row);
+        }
+        if (seen == null) return; // the picture is not built yet; fog() marks them
+        markStructs();
+        repaint();             // a structure may have gone from, or come back to, what is already on show
+    }
+
+    private static void markStructs() {
+        struct = new byte[width * height];
+        for (int[] r : structs) {
+            if (r[0] != layer) continue;
+            for (int i = 1; i + 3 < r.length; i += 4) fill(struct, r[i], r[i + 1], r[i + 2], r[i + 3], (byte) 1);
+        }
+    }
+
+    // One line per layer: layer, then the walls standing inside it.
+    public static synchronized void setWalls(String text) {
+        walls.clear();
+        for (String line : text.split("\n")) {
+            String[] v = line.trim().split(" ");
+            if (v.length < 5) continue;
+            int[] row = new int[v.length];
+            for (int i = 0; i < v.length; i++) row[i] = (int) Float.parseFloat(v[i]);
+            walls.add(row);
+        }
+    }
+
+    private static void markWalls() {
+        wall = new byte[width * height];
+        for (int[] r : walls) {
+            if (r[0] != layer) continue;
+            for (int i = 1; i + 3 < r.length; i += 4) fill(wall, r[i], r[i + 1], r[i + 2], r[i + 3], (byte) 1);
+        }
+    }
+
+    public static synchronized void clearSills() { sills.clear(); }
+    public static synchronized void addSill(float x0, float z0, float x1, float z1) { sills.add(new float[] { x0, z0, x1, z1 }); }
+
+    // Repaints what has been seen once the list of unopened doorways has changed.
+    public static synchronized void showSills() {
+        if (seen == null) return;
+        markSills();
+        repaint();
+    }
+
+    private static void repaint() {
+        if (seen == null || right < left) return;
+        for (int y = top; y <= bottom; y++)
+            for (int x = left; x <= right; x++) {
+                int at = y * width + x;
+                if (shown[at] != 0) seenPx[at] = paint(x, y, at);
+            }
+        seenPx[0] = fullPx[0];
+        seen.setPixels(seenPx, top * width + left, width, left, top, right - left + 1, bottom - top + 1);
+    }
+
+    private static void markSills() {
+        sill = new boolean[width * height];
+        for (float[] d : sills) {
+            int x0 = Math.max((int) ((d[0] - minX) * ppu), 0), x1 = Math.min((int) Math.ceil((d[2] - minX) * ppu), width);
+            int y0 = Math.max((int) ((d[1] - minZ) * ppu), 0), y1 = Math.min((int) Math.ceil((d[3] - minZ) * ppu), height);
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++) sill[y * width + x] = true;
+        }
+    }
+
+    // The two or three shades of each fluid: body, glint, deep.
+    private static final int[][] SHADES = {
+        { 0xFF2260A8, 0xFF5AA5E1, 0xFF1A4A86 }, // water
+        { 0xFF70060E, 0xFFAA181E, 0xFF4A0308 }, // blood
+        { 0xFFE25408, 0xFFFFBE28, 0xFFA02A04 }, // lava
+        { 0xFF428C14, 0xFF9EE83C, 0xFF2C6008 }, // acid
+        { 0xFF96703A, 0xFFC4A060, 0xFF7A5A2E }, // hot sand
+    };
+
+    // Chunky texels, so that it reads as pixel art; water has ripple lines, the others clots and glints.
+    private static int texel(int kind, int x, int y) {
+        int size = Math.max(3, Math.round(ppu * 1.2f)), bx = x / size, by = y / size;
+        int h = ((bx * 73856093) ^ (by * 19349663)) >>> 7 & 15;
+        int[] c = SHADES[kind - 1];
+        if (kind == 1) return Math.floorMod(bx + by * 3, 9) < 3 && by % 2 == 0 ? c[1] : h < 3 ? c[2] : c[0];
+        return h < 3 ? c[1] : h > 12 ? c[2] : c[0];
+    }
+
+    // What shows of a seen floor pixel: an unopened doorway, a fluid, or a pit striped like a hazard.
+    // (The reveal still reads all of them as floor.)
     private static int paint(int x, int y, int at) {
-        if (pit == null || !pit[at] || fullPx[at] != FLOOR) return fullPx[at];
-        return Math.floorMod(x + y, 12) < 6 ? 0xFFC8901A : 0xFF140A04;
+        if (fullPx[at] != FLOOR) return fullPx[at];
+        if (sill != null && sill[at]) return 0xFFD8D8E8;
+        if (wall != null && wall[at] != 0) return 0xFFC0561E; // a little under the outline's orange
+        if (fluid != null && fluid[at] > 0 && fluid[at] <= SHADES.length) return texel(fluid[at], x, y);
+        if (pit != null && pit[at]) return Math.floorMod(x + y, 12) < 6 ? 0xFFC8901A : 0xFF140A04;
+        if (struct != null && struct[at] != 0) return 0xFF45211A; // a muted shade, no outline
+        return fullPx[at];
     }
 
     public static synchronized void explore(float x, float z, float radius) {
@@ -165,6 +306,10 @@ public final class Explorer {
         }
         cover = others();
         markPits();
+        markFluids();
+        markStructs();
+        markWalls();
+        markSills();
         shown = masks.get(layer);
         if (shown == null) masks.put(layer, shown = new byte[width * height]);
         // landing on a layer brings into focus what had been in range of it from elsewhere
@@ -173,11 +318,16 @@ public final class Explorer {
         if (!explored.isEmpty()) reveal(explored.get(explored.size() - 1), false); // a secret place may be new
         applied.put(layer, explored.size());
         for (int y = 0, i = 0; y < height; y++)
-            for (int x = 0; x < width; x++, i++) seenPx[i] = shown[i] != 0 ? paint(x, y, i) : ghost(x, y);
+            for (int x = 0; x < width; x++, i++) seenPx[i] = shown[i] != 0 || pit[i] && anywhere(i) ? paint(x, y, i) : ghost(x, y);
         seenPx[0] = fullPx[0]; // the "styled" mark
         seen = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         seen.setPixels(seenPx, 0, width, 0, 0, width, height);
         return seen;
+    }
+
+    private static boolean anywhere(int at) {
+        for (byte[] mask : masks.values()) if (mask[at] != 0) return true;
+        return false;
     }
 
     private static float number(Object owner, String name) throws Exception {
@@ -219,7 +369,7 @@ public final class Explorer {
 
     private static boolean barred(float x0, float z0, float x1, float z1) {
         for (float[] d : doors) {
-            if (x0 > d[0] - 3 && x0 < d[2] + 3 && z0 > d[1] - 3 && z0 < d[3] + 3) continue; // standing in it
+            if (x0 > d[0] && x0 < d[2] && z0 > d[1] && z0 < d[3]) continue; // standing in it
             float from = 0f, to = 1f, dx = x1 - x0, dz = z1 - z0;
             for (int side = 0; side < 4 && from <= to; side++) {
                 float p = side == 0 ? -dx : side == 1 ? dx : side == 2 ? -dz : dz;
@@ -248,8 +398,36 @@ public final class Explorer {
         return alpha <= 0 ? 0 : alpha << 24 | GHOST;
     }
 
+    // The doorway often shows wider on the map than the door that bars it, so a shut door also casts a shadow:
+    // nothing is revealed along a line that crosses it, or the SHADE units of wall on either side of it.
+    private static final float SHADE = 15f;
+
+    // Those lines for the doors near a spot, in map pixels. (A door at an angle is a chain of squares: no line.)
+    private static ArrayList<float[]> shades(float[] spot) {
+        ArrayList<float[]> out = new ArrayList<>();
+        for (float[] d : doors) {
+            float w = d[2] - d[0], h = d[3] - d[1], mx = (d[0] + d[2]) / 2f, mz = (d[1] + d[3]) / 2f;
+            if (Math.abs(w - h) < 2f || Math.hypot(mx - spot[0], mz - spot[1]) > spot[2] + Math.max(w, h)) continue;
+            out.add(w > h
+                    ? new float[] { (d[0] - SHADE - minX) * ppu, (mz - minZ) * ppu, (d[2] + SHADE - minX) * ppu, (mz - minZ) * ppu }
+                    : new float[] { (mx - minX) * ppu, (d[1] - SHADE - minZ) * ppu, (mx - minX) * ppu, (d[3] + SHADE - minZ) * ppu });
+        }
+        return out;
+    }
+
+    private static boolean shaded(ArrayList<float[]> shades, float x0, float y0, float x1, float y1) {
+        for (float[] s : shades)
+            if (side(s[0], s[1], s[2], s[3], x0, y0) * side(s[0], s[1], s[2], s[3], x1, y1) < 0f
+                    && side(x0, y0, x1, y1, s[0], s[1]) * side(x0, y0, x1, y1, s[2], s[3]) < 0f) return true;
+        return false;
+    }
+
+    private static float side(float ax, float ay, float bx, float by, float px, float py) {
+        return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+    }
+
     // Marks what can be seen from a spot: the floor reachable inside the ring without crossing a closed door, and
-    // the walls (and their haze) round that floor. The door the player stands in does not stop it.
+    // the walls (and their haze) round that floor.
     private static void reveal(float[] spot, boolean draw) {
         int cx = (int) ((spot[0] - minX) * ppu), cy = (int) ((spot[1] - minZ) * ppu), r = (int) (spot[2] * ppu);
         int x0 = Math.max(cx - r, 0), x1 = Math.min(cx + r, width - 1), y0 = Math.max(cy - r, 0), y1 = Math.min(cy + r, height - 1);
@@ -260,9 +438,9 @@ public final class Explorer {
             seen.setPixels(seenPx, y0 * width + x0, width, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
         }
         int w = x1 - x0 + 1, h = y1 - y0 + 1;
-        byte[] state = new byte[w * h]; // 1 door, 2 reached
+        byte[] state = new byte[w * h]; // 1 door, 2 reached, 3 its walls, 4 belongs to floor not reached
+        // a shut door bars even from right beside it: the start pixel is the nearest one clear of it
         for (float[] d : doors) {
-            if (spot[0] > d[0] - 3 && spot[0] < d[2] + 3 && spot[1] > d[1] - 3 && spot[1] < d[3] + 3) continue;
             for (int y = Math.max((int) ((d[1] - minZ) * ppu), y0); y <= Math.min((int) ((d[3] - minZ) * ppu), y1); y++)
                 for (int x = Math.max((int) ((d[0] - minX) * ppu), x0); x <= Math.min((int) ((d[2] - minX) * ppu), x1); x++)
                     state[(y - y0) * w + x - x0] = 1;
@@ -277,6 +455,7 @@ public final class Explorer {
             }
         if (start < 0) return; // in the air over nothing
 
+        ArrayList<float[]> shades = shades(spot);
         int[] queue = new int[w * h];
         int head = 0, tail = 0;
         queue[tail++] = start;
@@ -288,11 +467,20 @@ public final class Explorer {
                 if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
                 int n = ny * w + nx, dx = nx + x0 - cx, dy = ny + y0 - cy;
                 if (state[n] != 0 || dx * dx + dy * dy > r * r || fullPx[(ny + y0) * width + nx + x0] != FLOOR) continue;
+                if (shaded(shades, cx, cy, nx + x0, ny + y0)) continue;
                 state[n] = 2;
                 queue[tail++] = n;
             }
         }
-        // out from that floor into whatever is not floor, a few pixels
+        // Out from that floor into whatever is not floor, a few pixels. Floor not reached (behind a door, say) claims
+        // what is nearer to itself at the same pace, so that nothing of its walls or their glow is given away.
+        int[] hidden = new int[w * h];
+        int far = 0, next = 0;
+        for (int y = 0, i = 0; y < h; y++)
+            for (int x = 0; x < w; x++, i++) {
+                int at = (y + y0) * width + x + x0;
+                if (state[i] == 0 && shown[at] == 0 && fullPx[at] == FLOOR) { state[i] = 4; hidden[far++] = i; }
+            }
         int ring = 0;
         for (int step = 0; step < DILATE && ring < tail; step++) {
             int end = tail;
@@ -303,11 +491,41 @@ public final class Explorer {
                     int ny = y + (k == 2 || k == 4 || k == 6 ? 1 : k == 3 || k == 5 || k == 7 ? -1 : 0);
                     if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
                     int n = ny * w + nx;
-                    if (state[n] == 2 || state[n] == 3 || fullPx[(ny + y0) * width + nx + x0] == FLOOR && state[n] != 1) continue;
+                    if (state[n] == 2 || state[n] == 3 || state[n] == 4 || fullPx[(ny + y0) * width + nx + x0] == FLOOR && state[n] != 1) continue;
+                    // from the haze, never on into a wall line: that one belongs to another room
+                    if (fullPx[(ny + y0) * width + nx + x0] == WALL && state[i] == 3 && fullPx[(y + y0) * width + x + x0] != WALL) continue;
                     if (state[n] == 0) queue[tail++] = n; // a door shows its near side and goes no further
                     state[n] = 3;
                 }
             }
+            for (int end2 = far; next < end2; next++) {
+                int i = hidden[next], x = i % w, y = i / w;
+                for (int k = 0; k < 8; k++) {
+                    int nx = x + (k == 0 || k == 4 || k == 5 ? 1 : k == 1 || k == 6 || k == 7 ? -1 : 0);
+                    int ny = y + (k == 2 || k == 4 || k == 6 ? 1 : k == 3 || k == 5 || k == 7 ? -1 : 0);
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    int n = ny * w + nx;
+                    if (state[n] != 0 || fullPx[(ny + y0) * width + nx + x0] == FLOOR) continue;
+                    state[n] = 4;
+                    hidden[far++] = n;
+                }
+            }
+        }
+        // a doorway that shows at all shows whole
+        for (float[] d : sills) {
+            int ax = Math.max((int) ((d[0] - minX) * ppu), x0), bx = Math.min((int) ((d[2] - minX) * ppu), x1);
+            int ay = Math.max((int) ((d[1] - minZ) * ppu), y0), by = Math.min((int) ((d[3] - minZ) * ppu), y1);
+            boolean touched = false;
+            for (int y = ay; y <= by && !touched; y++)
+                for (int x = ax; x <= bx && !touched; x++) touched = state[(y - y0) * w + x - x0] == 2 || state[(y - y0) * w + x - x0] == 3;
+            if (!touched) continue;
+            for (int y = ay; y <= by; y++)
+                for (int x = ax; x <= bx; x++) {
+                    int n = (y - y0) * w + x - x0;
+                    if (state[n] == 2 || state[n] == 3 || fullPx[y * width + x] != FLOOR) continue;
+                    state[n] = 3;
+                    queue[tail++] = n;
+                }
         }
         for (int i = 0; i < tail; i++) {
             int x = queue[i] % w + x0, y = queue[i] / w + y0, at = y * width + x;
@@ -320,17 +538,20 @@ public final class Explorer {
     }
     // ---------------------------------------------------------------- icons
 
-    // 0 start, 1 exit, 2 secret, 3 terminal, 4 checkpoint, 5 weapon, 6 item
+    // 0 start, 1 exit, 2 secret, 3 terminal, 4 checkpoint, 5 weapon, 6 item, 7 jump pad, 8 elevator, 9 moving platform
     private static final String[] ART = {
-        "##.......|#####....|#######..|#########|#######..|#####....|##.......|##.......|##.......",
-        "##.....##|###...###|.###.###.|..#####..|...###...|..#####..|.###.###.|###...###|##.....##",
-        "....#....|...###...|...###...|#########|.#######.|..#####..|..##.##..|.##...##.|.#.....#.",
+        "...###...|...###...|...###...|...###...|...###...|#########|#########|...###...|...###...",
+        "#.......#|##.....##|.#######.|#########|#..###..#|#..###..#|####.####|.#######.|..#.#.#..",
+        "##.....##|.##...##.|#########|.##...##.|..#...#..|..##.##..|...###...|...###...|....#....",
         "#########|#.......#|#.##....#|#.......#|#.####..#|#########|...###...|...###...|.#######.",
         "....#....|...###...|..##.##..|.##...##.|##..#..##|.##...##.|..##.##..|...###...|....#....",
         ".........|#########|#########|######.#.|.###.....|.###.....|###......|###......|.........",
         "...###...|..#...#..|.#.###.#.|#.#####.#|#.#####.#|#.#####.#|.#.###.#.|..#...#..|...###...",
+        "....#....|...###...|..#.#.#..|....#....|...###...|..#.#.#..|.........|#########|#########",
+        "....#....|...###...|..#####..|.#######.|.........|.#######.|..#####..|...###...|....#....",
+        "..#...#..|.##...##.|#########|.##...##.|..#...#..|.........|#########|#########|.........",
     };
-    private static final int[] COLOURS = { 0xFF40FF60, 0xFFFF3030, 0xFFFF4AD0, 0xFFFFE640, 0xFF4A9CFF, 0xFFFFFFFF, 0xFF7CFFB0 };
+    private static final int[] COLOURS = { 0xFFFF9A20, 0xFFFF3030, 0xFFFF4AD0, 0xFFFFE640, 0xFF4A9CFF, 0xFFFFFFFF, 0xFF7CFFB0, 0xFF40E0FF, 0xFFB080FF, 0xFFFFB060 };
     private static final Bitmap[] made = new Bitmap[ART.length];
     private static final int DOT = 4; // picture pixels per art pixel, as the enemy markers have it
 
@@ -374,12 +595,12 @@ public final class Explorer {
         overview = new Overview(context, font);
         overview.setVisibility(View.GONE);
         overview.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { unfold(false); }
+            public void onClick(View v) { if (!ThorPanel.closeSettings()) unfold(false); }
         });
         screen.addContentView(overview, new FrameLayout.LayoutParams(-1, -1));
 
         TextView i = new TextView(context);
-        i.setText("i");
+        i.setText("I"); // the game's font: its capitals are what the rest of the screen wears
         i.setTypeface(font);
         i.setTextSize(20);
         i.setTextColor(0xFFF2E6D0);
@@ -398,16 +619,12 @@ public final class Explorer {
 
         TextView text = new TextView(context);
         text.setText("MAP MEMORY\n\n"
-                + "The map starts under a gray fog of tortured souls. You clear it by moving: what is inside the pentagram's ring and not behind a closed door is remembered. "
-            + "Floors at other heights show out of focus until you land at that level. "
-                + "The ring is your reveal radius, and it grows and shrinks with MAP ZOOM so it always shows the true range.\n\n"
-                + "The start (green flag) and the exit (red X) are marked from the beginning.\n\n"
-                + "Secret places stay off the map until you find them. A secret you take is marked with a pink star. "
-                + "Terminals, checkpoints, weapons and items are marked once you have been near.\n\n"
-                + "Tap the middle of the map to unfold the whole of what you have explored. Drag it to move around, and pinch or use + and - to zoom. Tap again to fold it.\n\n"
+                + "Move to clear the fog. The ring shows how far you see.\n\n"
+                + "Pale bars are doors you have not opened. Stripes are deadly pits.\n\n"
+                + "Tap the map to enlarge it and pause.\n\n"
                 + "TAP TO CLOSE");
         text.setTypeface(font);
-        text.setTextSize(17);
+        text.setTextSize(25);
         text.setTextColor(0xFFF2E6D0);
         text.setGravity(Gravity.CENTER);
         text.setPadding(70, 40, 70, 40);
@@ -436,14 +653,35 @@ public final class Explorer {
         }
         info.setVisibility(covered || overview.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         zone.setVisibility(inLevel && !covered && !menuOpen ? View.VISIBLE : View.GONE);
-        if (covered || !inLevel || menuOpen) {
+        // the settings, opened over the enlarged map, leave it (and the pause) as it is
+        if (covered || !inLevel) {
             overview.setVisibility(View.GONE);
+            open = false;
             if (covered) note.setVisibility(View.GONE);
         }
     }
 
-    private static void unfold(boolean open) {
-        if (open) {
+    private static volatile int secretsFound, secretsTotal;               // the level's own count
+    public static void setSecrets(int found, int total) { secretsFound = found; secretsTotal = total; }
+    static String tally() { return secretsTotal > 0 ? "   SECRETS " + secretsFound + "/" + secretsTotal : ""; }
+
+    public static int isOpen() { return open ? 1 : 0; }
+    public static void deploy() { ThorPanel.deploy(); }
+    public static void loading(int on) { ThorPanel.loading = on != 0; }
+    public static int holds() { return open || ThorPanel.settingsOpen() ? 1 : 0; } // the game waits for either // the mod holds the game still meanwhile
+
+    public static void fold() {
+        if (overview != null) overview.post(new Runnable() {
+            public void run() {
+                ThorPanel.closeSettings();
+                if (open) unfold(false);
+            }
+        });
+    }
+
+    private static void unfold(boolean wanted) {
+        open = wanted;
+        if (wanted) {
             overview.panX = overview.panY = 0f; // it opens showing everything
             overview.zoom = 1f;
             overview.setVisibility(View.VISIBLE);
@@ -609,7 +847,6 @@ public final class Explorer {
                 c.drawRect(bx - 28f, by - 6f, bx + 28f, by + 6f, button);
                 if (sign > 0) c.drawRect(bx - 6f, by - 28f, bx + 6f, by + 28f, button);
             }
-            c.drawText("DRAG TO MOVE, TAP TO FOLD", w / 2f, h - 26, words);
             postInvalidateDelayed(50);
         }
     }

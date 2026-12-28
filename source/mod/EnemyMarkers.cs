@@ -3,6 +3,7 @@
 // take turns, so the screen only ever sees a finished one; the app's own bitmap is never touched.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using JNISharp.NativeInterface;
 using MelonLoader;
 
@@ -15,6 +16,8 @@ namespace ThorCompanion
         const float Period = 1.7f;                       // seconds per radar sweep
         static readonly int[] Trail = { 0x6A30FF60, 0x3830FF60, 0x1A30FF60 }; // faint green, fading behind
         const int Art = 4;                               // sprite pixels per art pixel
+        public const int Boss = -100;                    // a boss of enemy type t is marked as Boss - t
+        const int FaceCells = 7;                         // a face picture is 28 pixels square
 
         static readonly List<(float x, float y, float r)>[] drawn = { new(), new() }; // what is painted on each copy
         static readonly List<JObject> refs = new List<JObject>();
@@ -79,7 +82,24 @@ namespace ThorCompanion
                 if (picture == null) return (null, 0);
                 return sprites[type] = (picture, 11); // 9 art pixels and the outline
             }
-            var art = EnemySprites.For(type);
+            bool boss = type <= Boss;
+            // the game's own picture of the enemy, where it has been put beside the mod
+            var file = Path.Combine(MelonLoader.Utils.MelonEnvironment.ModsDirectory, "enemyicons",
+                (boss ? Boss - type : type) + ".png");
+            if (File.Exists(file))
+            {
+                var decoder = JNI.FindClass("android/graphics/BitmapFactory");
+                var path = JNI.NewString(file);
+                var face = JNI.CallStaticObjectMethod<JObject>(decoder, JNI.GetStaticMethodID(decoder, "decodeFile",
+                    "(Ljava/lang/String;)Landroid/graphics/Bitmap;"), new JValue(path));
+                path.Dispose();
+                if (face != null && !RadarStyle.Missing(face))
+                {
+                    JNI.CallVoidMethod(face, Method("android/graphics/Bitmap", "setDensity", "(I)V"), new JValue(0));
+                    return sprites[type] = (face, FaceCells);
+                }
+            }
+            var art = EnemySprites.For(boss ? EnemySprites.Skull : type);
             int cells = art.Length + 2; // room for the outline
             var factory = JNI.FindClass("android/graphics/Bitmap");
             var bitmap = JNI.CallStaticObjectMethod<JObject>(factory,
@@ -191,7 +211,9 @@ namespace ThorCompanion
                 if (sprite == null) continue;
                 // World units per art pixel: fodder gets fatter pixels so it is still easy to see.
                 // Art sizes (with outline): fodder 5, standard 7, heavy 9, supreme and skull 11 cells.
-                float cell = (kind == EnemySprites.Skull ? 0.8f : cells <= 5 ? 1.0f : cells <= 7 ? 0.75f : cells <= 9 ? 0.65f : 0.6f) * scale;
+                // a quarter smaller than the old symbols; bosses stay the largest
+                float cell = (kind <= Boss ? 0.8f : cells <= 5 ? 1.0f : cells <= 7 ? 0.75f : cells <= 9 ? 0.65f : 0.6f) * 0.75f * scale;
+                if (cells == FaceCells && kind < MapMemory.Icon) cell = (kind <= Boss ? 6.6f : 4.2f) / FaceCells * scale;
                 if (kind >= MapMemory.Icon) cell = 0.45f * scale / Settings.MapZoom;
                 else cell *= Settings.DotSize / Settings.MapZoom; // same size on screen at any zoom
                 float x = (wx - minX) * scale, y = (wz - minZ) * scale, half = cells * Art / 2f;

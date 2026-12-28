@@ -50,6 +50,7 @@ namespace ThorCompanion
                         Run(child, slide, 300 + 110 * order++, 380, "android/view/animation/OvershootInterpolator");
                     }
                 }
+                Settings.MapDeploy(); // the panel's own button and label
                 log.Msg($"Minimap deployed: {count} elements");
             }
             catch (Exception e) { failed = true; log.Warning("Could not animate the minimap: " + e); }

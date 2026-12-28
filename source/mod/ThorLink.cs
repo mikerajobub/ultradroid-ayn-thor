@@ -179,7 +179,7 @@ namespace ThorCompanion
         static string F(float v) => Math.Round(v, 1).ToString(CultureInfo.InvariantCulture);
 
         static bool InControl(NewMovement nm) =>
-            nm.activated && !nm.dead && !nm.levelOver && (nm.cc == null || nm.cc.activated) && Time.timeScale > 0.01f;
+            !nm.dead && !nm.levelOver && (MapPause.Active || nm.activated && (nm.cc == null || nm.cc.activated) && Time.timeScale > 0.01f);
 
         void SendState()
         {
@@ -229,7 +229,7 @@ namespace ThorCompanion
                 if (e == null || e.dead) continue;
                 var ep = e.transform.position;
                 bool boss = e.isBoss || e.GetComponent<BossHealthBar>() != null;
-                marks.Add((ep.x, ep.z, boss ? EnemySprites.Skull : (int)e.enemyType));
+                marks.Add((ep.x, ep.z, boss ? EnemyMarkers.Boss - (int)e.enemyType : (int)e.enemyType));
                 if (EnemyMarkers.Failed) Dot(ep.x, ep.z); // plain dots only if the markers cannot be drawn
             }
 
@@ -251,7 +251,7 @@ namespace ThorCompanion
                 mapLine = "{\"t\":\"map\",\"lvl\":\"L" + levelId + "\",\"r\":" + MapMemory.WithFound(floorRects) + ",\"q\":[]}";
                 resendMap = true;
             }
-            MapMemory.Icons(marks);
+            MapMemory.Icons(marks, floorY);
 
             (float, float, float)? pulse = null;
             if (InControl(nm)) pulse = (p.x, p.z, ViewAngle());
@@ -302,6 +302,12 @@ namespace ThorCompanion
             Settings.MapLayers(lines);
             var pits = Path.ChangeExtension(file, ".pits");
             Settings.MapPits(File.Exists(pits) ? File.ReadAllText(pits) : "");
+            var fluids = Path.ChangeExtension(file, ".fluids");
+            Settings.MapFluids(File.Exists(fluids) ? File.ReadAllText(fluids) : "");
+            var walls = Path.ChangeExtension(file, ".walls");
+            Settings.MapWalls(File.Exists(walls) ? File.ReadAllText(walls) : "");
+            var structs = Path.ChangeExtension(file, ".structs");
+            MapStructures.Load(File.Exists(structs) ? File.ReadAllText(structs) : "");
         }
 
         void LoadFloor()

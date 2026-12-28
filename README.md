@@ -4,7 +4,8 @@
 ULTRADROID (the unofficial Android port of ULTRAKILL) runs on the top screen.
 
 **Based on ULTRADROID by Jamie8945.** The Android port is their work; this kit only adds the second-screen
-features on top of it. ULTRAKILL itself is by Arsi "Hakita" Patala and New Blood Interactive.
+features on top of it. ULTRAKILL itself is by Arsi "Hakita" Patala and New Blood Interactive. The enemy pictures on the
+radar (`device/enemyicons`) are ULTRAKILL's own art and remain theirs.
 
 | | |
 |---|---|
@@ -55,7 +56,7 @@ You need your copy of the port installed, an internet connection for the first s
 2. Launch the game once. Allow the file permission it asks for and wait at the menu; the first start is slow.
    If it closes, open it again.
 3. Close the game. With a file manager, unzip `thor-mods.zip` into
-   `/sdcard/MelonLoader/com.aarongamingdev.ULTRAKILLF/Mods/` (the `.dll`, the two `.dex` files and the `floors`
+   `/sdcard/MelonLoader/com.aarongamingdev.ULTRAKILLF/Mods/` (the `.dll`, the two `.dex` files and the `floors` and `enemyicons`
    folder go directly inside `Mods`).
 4. Launch the game again. The bottom screen should light up.
 

@@ -45,6 +45,7 @@ namespace ThorCompanion
         const float Waiting = 260f;   // degrees per second
         static float waitingSince = -1f, finishedSince = -1f;
         public static bool HideMap => Holding || waitingSince >= 0f || finishedSince >= 0f;
+        static bool toldLoading;
 
         // True while there is nothing to interact with.
         static bool Busy()
@@ -122,8 +123,11 @@ namespace ThorCompanion
                     return;
                 }
 
+                bool loading = HideMap; // no Settings button over the spin: level load and scoreboard
+                if (loading != toldLoading) { toldLoading = loading; Settings.MapLoading(loading); }
+
                 var nm = NewMovement.Instance;
-                bool mapShowing = inLevel && !HideMap && !closed && nm != null && nm.activated && !nm.dead && Time.timeScale > 0.01f;
+                bool mapShowing = inLevel && !HideMap && !closed && nm != null && !nm.dead && (MapPause.Active || nm.activated && Time.timeScale > 0.01f);
                 if (mapShowing)
                 {
                     if (now >= nextSpin) { nextSpin = now + 1f / (NorthUp ? 30f : 20f); RadarStyle.Spin(log); } // the faded one behind the map

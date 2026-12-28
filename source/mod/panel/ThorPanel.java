@@ -24,7 +24,7 @@ import java.lang.reflect.Field;
  * pause); during play the screen ignores touch, as before.
  */
 public final class ThorPanel {
-    private static volatile int aim = 40, sensX = 100, sensY = 100, mapZoom = 85, dotSize = 100, markSize = 100, markStyle = 0, markColor = 0, mapRotate = 1;
+    private static volatile int aim = 40, sensX = 100, sensY = 100, mapZoom = 85, dotSize = 100, markSize = 100, markStyle = 0, markColor = 0, mapRotate = 1, markShow = 1;
     private static final int[] COLORS = { 0xFFFFAA00, 0xFFFF3030, 0xFFFFE640, 0xFF40FF60, 0xFF00F6FF, 0xFFFF4AD0, 0xFFFFFFFF };
     private static final int STYLES = 4, PIXELS = 48;
     private static final android.widget.ImageView[] styleViews = new android.widget.ImageView[STYLES];
@@ -32,11 +32,13 @@ public final class ThorPanel {
     private static final Handler ui = new Handler(Looper.getMainLooper());
     private static Presentation screen;
     private static TextView button;
+    private static TextView readout;
     private static LinearLayout panel;
     private static SharedPreferences saved;
     private static Typeface font = Typeface.MONOSPACE;
 
     private static volatile boolean covered; // a splash or loading picture is up
+    static volatile boolean loading;         // a level is coming in: the pentagram spins and nothing is offered
     public static void cover(int on) { covered = on != 0; }
     public static int aim() { return aim; }
     public static int sensX() { return sensX; }
@@ -47,6 +49,7 @@ public final class ThorPanel {
     public static int markStyle() { return markStyle; }
     public static int markColor() { return COLORS[markColor]; }
     public static int mapRotate() { return mapRotate; }
+    public static int markShow() { return markShow; }
 
     public static void attach(final Object presentation) {
         ui.post(new Runnable() {
@@ -96,6 +99,18 @@ public final class ThorPanel {
         return d;
     }
 
+    // The bevelled tile of the app's own HUD (HudTileView.kt): lit top and left, shaded bottom and right, dark inset.
+    private static android.graphics.drawable.LayerDrawable bevel() {
+        int t = 5;
+        android.graphics.drawable.LayerDrawable d = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {
+                new android.graphics.drawable.ColorDrawable(0xFFFF6A1A), new android.graphics.drawable.ColorDrawable(0xFF5C1A08),
+                new android.graphics.drawable.ColorDrawable(0xFF2A100A), new android.graphics.drawable.ColorDrawable(0xFF0B0504) });
+        d.setLayerInset(1, t, t, 0, 0);
+        d.setLayerInset(2, t, t, t, t);
+        d.setLayerInset(3, t + 3, t + 3, t + 3, t + 3);
+        return d;
+    }
+
     private static void build(Presentation p) throws Exception {
         screen = p;
         Context context = p.getContext();
@@ -106,9 +121,10 @@ public final class ThorPanel {
         if (!saved.getBoolean("zoom85", false))
             saved.edit().putBoolean("zoom85", true).putInt("mapZoom", 85).apply();
         mapZoom = saved.getInt("mapZoom", 85);
-        dotSize = saved.getInt("dotSize", 100);
+        dotSize = Math.min(saved.getInt("dotSize", 100), 100); // once went to 200
         markSize = saved.getInt("markSize", 100);
         mapRotate = saved.getInt("mapRotate", 1);
+        markShow = saved.getInt("markShow", 1);
         markStyle = Math.max(0, Math.min(STYLES - 1, saved.getInt("markStyle", 0)));
         markColor = Math.max(0, Math.min(COLORS.length - 1, saved.getInt("markColor", 0)));
         try { font = Typeface.createFromAsset(context.getAssets(), "vcr_osd_mono.ttf"); }
@@ -147,16 +163,17 @@ public final class ThorPanel {
         slider(pages[0], "LOOK SPEED  LEFT / RIGHT", "sensX", sensX, 25, 250);
         slider(pages[0], "LOOK SPEED  UP / DOWN", "sensY", sensY, 25, 250);
         slider(pages[1], "MAP ZOOM", "mapZoom", mapZoom, 25, 200);
-        slider(pages[1], "ENEMY DOT SIZE", "dotSize", dotSize, 25, 200);
+        slider(pages[1], "ENEMY ICON SIZE", "dotSize", dotSize, 25, 100);
         slider(pages[2], "MARKER SIZE", "markSize", markSize, 25, 200);
         rotateSwitch(pages[1]);
+        markSwitch(pages[2]);
         styleRow(pages[2]);
         colorRow(pages[2]);
         paintChoices();
         panel.setVisibility(View.GONE);
 
         button = text("SETTINGS", 18);
-        button.setBackground(slab());
+        button.setBackground(bevel());
         button.setPadding(dp(18), dp(10), dp(18), dp(10));
         button.setVisibility(View.GONE);
         button.setOnClickListener(new View.OnClickListener() {
@@ -170,7 +187,14 @@ public final class ThorPanel {
         p.addContentView(preview, new FrameLayout.LayoutParams(-1, -1)); // behind the panel
         p.addContentView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         p.addContentView(button, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        readout = text("", 15);
+        readout.setGravity(Gravity.CENTER);
+        readout.setBackground(bevel());
+        readout.setPadding(dp(10), dp(4), dp(10), dp(4));
+        readout.setVisibility(View.GONE);
+        p.addContentView(readout, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         Explorer.attach(p, font);
+        preview.bringToFront(); // these three show over the enlarged map too
         button.bringToFront();
         panel.bringToFront();
         ui.removeCallbacks(tick);
@@ -230,6 +254,30 @@ public final class ThorPanel {
             pages[i].setVisibility(i == which ? View.VISIBLE : View.INVISIBLE);
             heads[i].setBackground(frame(i == which ? 0xFF5A2408 : 0x00000000, i == which ? 0xFFFF6A1A : 0xFF4A2A18));
         }
+    }
+
+    // The marker on the aimed-at enemy; aim assist itself carries on either way.
+    private static void markSwitch(LinearLayout page) {
+        final TextView t = text("", 17);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(12), 0, dp(12));
+        final Runnable show = new Runnable() {
+            public void run() {
+                t.setText("TARGET MARKER   " + (markShow != 0 ? "ON" : "OFF"));
+                t.setBackground(frame(markShow != 0 ? 0xFF5A2408 : 0x00000000, 0xFFFF6A1A));
+            }
+        };
+        t.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                markShow = markShow != 0 ? 0 : 1;
+                saved.edit().putInt("markShow", markShow).apply();
+                show.run();
+            }
+        });
+        show.run();
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(dp(4), dp(4), dp(4), dp(4));
+        page.addView(t, p);
     }
 
     private static void rotateSwitch(LinearLayout page) {
@@ -393,7 +441,7 @@ public final class ThorPanel {
     // a red haze outside the walls that fades into black. Frame callbacks run ahead of drawing in the same frame,
     // so a freshly redrawn map is never seen in the app's own style. MARK, in the corner pixel, says it is done
     // (the mod's copies keep it, and the mod waits for it before painting markers).
-    private static final int MARK = 0xFF010203, HAZE = 24; // haze width in bitmap pixels
+    private static final int MARK = 0xFF010203, HAZE = 36; // haze width in bitmap pixels
     private static final android.view.Choreographer.FrameCallback restyle = new android.view.Choreographer.FrameCallback() {
         public void doFrame(long time) {
             android.view.Choreographer.getInstance().postFrameCallback(this);
@@ -457,11 +505,15 @@ public final class ThorPanel {
             }
 
         int[] haze = new int[far + 1];
-        for (int v = 0; v < far; v++) haze[v] = (int) (220 * Math.pow(1.0 - v / (double) far, 1.6)) << 24 | 0xB00C06;
+        // The border's colour, orange-red at the wall to deep red, thins out so that the fog shows through it.
+        for (int v = 0; v < far; v++) {
+            double t = v / (double) far, warm = Math.max(0.0, 1.0 - 3.0 * t) * 0.6;
+            haze[v] = (int) (235 * Math.pow(1.0 - t, 1.3)) << 24 | (int) (176 + 79 * warm) << 16
+                    | (int) (12 + 94 * warm) << 8 | (int) (6 + 20 * warm);
+        }
         for (int i = 0; i < in.length; i++) {
             if ((in[i] >>> 24) != 0) { out[i] = 0xFF190303; continue; }
-            int a = haze[d[i]] >>> 24;    // the haze over the black void, opaque: only unseen ground is see-through
-            out[i] = 0xFF000000 | (11 + (176 - 11) * a / 255) << 16 | (5 + (12 - 5) * a / 255) << 8 | (4 + (6 - 4) * a / 255);
+            out[i] = haze[d[i]];
         }
         for (int y = 0; y < h; y++)
             for (int x = 0, i = y * w; x < w; x++, i++) {
@@ -545,6 +597,23 @@ public final class ThorPanel {
         { 44f, -30f, 70f, 14f }, { -44f, -6f, -20f, 4f }, { -66f, -24f, -42f, 26f },
     };
 
+    private static java.util.ArrayList<android.graphics.Bitmap> faces;
+
+    private static java.util.ArrayList<android.graphics.Bitmap> loadFaces(Context context) {
+        java.util.ArrayList<android.graphics.Bitmap> out = new java.util.ArrayList<>();
+        java.io.File folder = new java.io.File(android.os.Environment.getExternalStorageDirectory(),
+                "MelonLoader/" + context.getPackageName() + "/Mods/enemyicons");
+        java.io.File[] files = folder.listFiles();
+        if (files == null) return out;
+        java.util.Arrays.sort(files);
+        for (java.io.File file : files) {
+            android.graphics.Bitmap face = android.graphics.BitmapFactory.decodeFile(file.getPath());
+            if (face != null) out.add(face);
+            if (out.size() == SAMPLES.length) break;
+        }
+        return out;
+    }
+
     private static final class Sample extends View {
         private android.graphics.Bitmap low;
         private final android.graphics.Paint paint = new android.graphics.Paint();
@@ -591,7 +660,21 @@ public final class ThorPanel {
             paint.setColor(0xFFF2E6D0);
             c.drawPath(arrow, paint);
 
-            for (Object[] e : SAMPLES) {
+            if (faces == null) faces = loadFaces(getContext());
+            android.graphics.Paint sharp = new android.graphics.Paint();
+            sharp.setFilterBitmap(false);
+            for (int i = 0; i < SAMPLES.length; i++) {
+                Object[] e = SAMPLES[i];
+                if (!faces.isEmpty()) { // the enemies' own faces, as the map shows them (MapMemory: 4.2 units wide)
+                    android.graphics.Bitmap face = faces.get(i % faces.size());
+                    float half = 2.1f * dotSize / 100f * u * base / 80f;
+                    float x = cx + (Float) e[2] * sc, y = cy - (Float) e[3] * sc;
+                    c.save();
+                    c.scale(1f, -1f, x, y); // stored upside down, for the map
+                    c.drawBitmap(face, null, new android.graphics.RectF(x - half, y - half, x + half, y + half), sharp);
+                    c.restore();
+                    continue;
+                }
                 String[] art = ((String) e[0]).split("\\|");
                 // the mod keeps markers the same size on screen whatever the zoom slider says
                 float cell = (Float) e[1] * dotSize / 100f * u * base / 80f;
@@ -646,11 +729,58 @@ public final class ThorPanel {
         label.setPadding(on ? dp(10) : 0, on ? dp(6) : 0, on ? dp(10) : 0, on ? dp(6) : 0);
     }
 
+    // As the level comes in, the button and the label slide into place like the HUD tiles (Deploy.cs), after them.
+    static void deploy() {
+        ui.post(new Runnable() {
+            public void run() {
+                if (button == null) return;
+                loading = false;
+                try { update(); } // shown now, so that the slide starts with the tiles'
+                catch (Exception e) { android.util.Log.w("ThorPanel", "deploy", e); }
+                slideIn(button, 1f, 740);
+                slideIn(readout, -1f, 850);
+            }
+        });
+    }
+
+    private static void slideIn(View view, float from, long delay) {
+        android.view.animation.TranslateAnimation slide = new android.view.animation.TranslateAnimation(
+                android.view.animation.Animation.ABSOLUTE, 0f, android.view.animation.Animation.ABSOLUTE, 0f,
+                android.view.animation.Animation.RELATIVE_TO_PARENT, from,
+                android.view.animation.Animation.RELATIVE_TO_PARENT, 0f);
+        slide.setStartOffset(delay);
+        slide.setDuration(380);
+        slide.setInterpolator(new android.view.animation.OvershootInterpolator());
+        view.startAnimation(slide);
+    }
+
+    static boolean settingsOpen() { return panel != null && panel.getVisibility() == View.VISIBLE; }
+
+    // True if the settings were open and have now been put away.
+    static boolean closeSettings() {
+        if (panel.getVisibility() != View.VISIBLE) return false;
+        panel.setVisibility(View.GONE);
+        return true;
+    }
+
     private static void update() throws Exception {
         ViewGroup host = (ViewGroup) field(screen, "host");
         boolean away = host.getVisibility() != View.VISIBLE && !covered;
-        button.setVisibility(away ? View.VISIBLE : View.GONE);
-        if (!away) {
+        boolean offered = !covered && !loading; // over the map too, where the app draws its level and place
+        int small = Math.min(host.getWidth(), host.getHeight()); // big enough to hide that readout (MapView.kt)
+        if (small > 0 && button.getMinWidth() != (int) (small * 0.4f)) {
+            button.setGravity(Gravity.CENTER);
+            button.setMinWidth((int) (small * 0.4f));
+            button.setMinHeight((int) (small * 0.125f));
+        }
+        boolean mapUp = !away && !covered && Explorer.isOpen() == 0;
+        if (mapUp) {
+            Object level = field(field(screen, "map"), "mapLevel");
+            readout.setText("LVL " + String.valueOf(level).toUpperCase() + Explorer.tally());
+        }
+        readout.setVisibility(mapUp && preview.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
+        button.setVisibility(offered ? View.VISIBLE : View.GONE);
+        if (!offered) {
             panel.setVisibility(View.GONE);
             preview.setVisibility(View.GONE);
         }

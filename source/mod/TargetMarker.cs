@@ -27,8 +27,20 @@ namespace ThorCompanion
             try
             {
                 var cc = CameraController.Instance;
-                bool show = PunchAssist.HasTarget && cc != null && cc.cam != null && cc.activated && Time.timeScale > 0.01f;
-                var at = show ? cc.cam.WorldToViewportPoint(PunchAssist.TargetPoint) : default;
+                bool usable = Settings.MarkerOn && cc != null && cc.cam != null && cc.activated && Time.timeScale > 0.01f;
+                bool show = usable && PunchAssist.HasTarget;
+                var point = PunchAssist.TargetPoint;
+                float distance = PunchAssist.TargetDistance;
+                // Further out than the camera helps, shots are still bent by the game's own lock: mark that too, as far
+                // as the game lets it reach.
+                var game = CameraFrustumTargeter.Instance;
+                if (!show && usable && Settings.Aim > 0f && game != null && game.IsAutoAimed && game.CurrentTarget != null)
+                {
+                    point = game.CurrentTargetAimPosition;
+                    distance = Vector3.Distance(cc.cam.transform.position, point);
+                    show = distance <= game.maximumRange;
+                }
+                var at = show ? cc.cam.WorldToViewportPoint(point) : default;
                 if (show && at.z <= 0f) show = false;
                 if (!show)
                 {
@@ -41,7 +53,7 @@ namespace ThorCompanion
                 marker.gameObject.SetActive(true);
                 if (shownAt < 0f) shownAt = Time.unscaledTime;
                 float closed = Mathf.Clamp01((Time.unscaledTime - shownAt) / Closing);
-                float near = Mathf.Clamp(1.6f / Mathf.Max(PunchAssist.TargetDistance, 1f), 0.08f, 0.17f);
+                float near = Mathf.Clamp(1.6f / Mathf.Max(distance, 1f), 0.08f, 0.17f);
                 float size = Screen.height * near * (1f + 1.5f * (1f - closed)) * (1f + 0.05f * MathF.Sin(Time.unscaledTime * 7f)) * Settings.MarkerSize;
                 var spot = new Vector2(at.x, at.y);
                 marker.anchorMin = spot;

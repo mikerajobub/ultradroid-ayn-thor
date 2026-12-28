@@ -16,7 +16,7 @@ namespace ThorCompanion
     {
         public static float Aim = 0.4f, LookX = 1f, LookY = 1f, MapZoom = 1f, DotSize = 1f, MarkerSize = 1f;
         public static int MarkerStyle, MarkerColor = unchecked((int)0xFFFFAA00);
-        public static bool MapRotate = true;
+        public static bool MapRotate = true, MarkerOn = true;
 
         static readonly Java java = new Java();
         static readonly List<JObject> refs = new List<JObject>();
@@ -50,6 +50,7 @@ namespace ThorCompanion
                 MarkerStyle = Read("markStyle");
                 MarkerColor = Read("markColor");
                 MapRotate = Read("mapRotate") != 0;
+                MarkerOn = Read("markShow") != 0;
             }
             catch (Exception e) { failed = true; log.Warning("Sliders unavailable: " + e); }
             finally { RadarStyle.Release(refs); java.Release(); }
@@ -97,8 +98,12 @@ namespace ThorCompanion
                 Tell("addIcon", "(IFF)V", new JValue(kind), new JValue(x), new JValue(z));
         }
 
-        public static void MapDoors(List<(float x0, float z0, float x1, float z1)> doors)
+        public static void MapDoors(List<(float x0, float z0, float x1, float z1)> doors,
+            List<(float x0, float z0, float x1, float z1)> sills)
         {
+            Tell("clearSills", "()V");
+            foreach (var d in sills) Tell("addSill", "(FFFF)V", new JValue(d.x0), new JValue(d.z0), new JValue(d.x1), new JValue(d.z1));
+            Tell("showSills", "()V");
             Tell("clearDoors", "()V");
             foreach (var d in doors) Tell("addDoor", "(FFFF)V", new JValue(d.x0), new JValue(d.z0), new JValue(d.x1), new JValue(d.z1));
         }
@@ -121,6 +126,38 @@ namespace ThorCompanion
             Tell("setPits", "(Ljava/lang/String;)V", new JValue(text));
             text.Dispose();
         }
+
+        public static void MapFluids(string lines)
+        {
+            if (explorer == null) return;
+            var text = JNI.NewString(lines);
+            Tell("setFluids", "(Ljava/lang/String;)V", new JValue(text));
+            text.Dispose();
+        }
+
+        public static void MapWalls(string lines)
+        {
+            if (explorer == null) return;
+            var text = JNI.NewString(lines);
+            Tell("setWalls", "(Ljava/lang/String;)V", new JValue(text));
+            text.Dispose();
+        }
+
+        public static void MapStructs(string lines)
+        {
+            if (explorer == null) return;
+            var text = JNI.NewString(lines);
+            Tell("setStructs", "(Ljava/lang/String;)V", new JValue(text));
+            text.Dispose();
+        }
+
+        // Whether the overview is unfolded over the game.
+        public static bool MapOpen() => explorer != null
+            && JNI.CallStaticMethod<int>(explorer, JNI.GetStaticMethodID(explorer, "holds", "()I")) != 0;
+        public static void MapFold() => Tell("fold", "()V");
+        public static void MapDeploy() => Tell("deploy", "()V");
+        public static void MapLoading(bool on) => Tell("loading", "(I)V", new JValue(on ? 1 : 0));
+        public static void MapSecrets(int found, int total) => Tell("setSecrets", "(II)V", new JValue(found), new JValue(total));
 
         public static void MapLayer(int index) => Tell("setLayer", "(I)V", new JValue(index));
 
