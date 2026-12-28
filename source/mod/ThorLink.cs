@@ -65,6 +65,8 @@ namespace ThorCompanion
             levelId++;
             readyScene = "";
             floorRects = null;
+            layers.Clear();
+            layer = -1;
             try { MapMemory.NewLevel(); }
             catch (Exception e) { log.Warning("Could not reset the map memory: " + e.Message); }
             mapLine = null;
@@ -231,6 +233,17 @@ namespace ThorCompanion
                 if (EnemyMarkers.Failed) Dot(ep.x, ep.z); // plain dots only if the markers cannot be drawn
             }
 
+            // Landing on another height changes which layer is sharp.
+            int at = LayerAt(floorY - 1.5f);
+            if (at != layer)
+            {
+                layer = at;
+                floorRects = layers[at].rects;
+                Settings.MapLayer(at);
+                mapLine = "{\"t\":\"map\",\"lvl\":\"L" + levelId + "\",\"r\":" + MapMemory.WithFound(floorRects) + ",\"q\":[]}";
+                resendMap = true;
+            }
+
             // The menus have a player object too, but nothing to explore.
             if (!(SceneHelper.CurrentScene ?? "").Contains("Menu")
                 && MapMemory.Update(nm, InControl(nm)) && floorRects != null)
@@ -254,6 +267,41 @@ namespace ThorCompanion
         // Every level's floor, worked out beforehand from the game files and copied next to the mod. Sent the
         // moment the level is known, whole: nothing waits for a room to switch on, and as these are plain
         // rectangles the app draws them at any height and never redraws them.
+        readonly List<(float lo, float hi, string rects)> layers = new();
+        int layer = -1;
+
+        // The layer for a floor height: stay on the current one near its edges, else the closest.
+        int LayerAt(float y)
+        {
+            if (layers.Count == 0 || float.IsNaN(y)) return layer;
+            if (layer >= 0 && y >= layers[layer].lo - 1.5f && y < layers[layer].hi + 1.5f) return layer;
+            int best = 0;
+            float far = float.MaxValue;
+            for (int i = 0; i < layers.Count; i++)
+            {
+                float d = y < layers[i].lo ? layers[i].lo - y : y >= layers[i].hi ? y - layers[i].hi : 0f;
+                if (d < far) { far = d; best = i; }
+            }
+            return best;
+        }
+
+        void LoadLayers(string file)
+        {
+            layers.Clear();
+            layer = -1;
+            floorY = float.NaN;
+            if (!File.Exists(file)) return;
+            var lines = File.ReadAllText(file);
+            foreach (var line in lines.Split('\n'))
+            {
+                var v = line.Trim().Split(' ');
+                if (v.Length < 6) continue;
+                layers.Add((float.Parse(v[0], CultureInfo.InvariantCulture), float.Parse(v[1], CultureInfo.InvariantCulture),
+                    "[" + string.Join(",", v, 2, v.Length - 2) + "]"));
+            }
+            Settings.MapLayers(lines);
+        }
+
         void LoadFloor()
         {
             var scene = SceneHelper.CurrentScene ?? "";
@@ -265,6 +313,8 @@ namespace ThorCompanion
             floorRects = File.ReadAllText(file).Trim();
             try { MapMemory.Load(file.Substring(0, file.Length - 5) + ".poi.json"); }
             catch (Exception e) { log.Warning("Could not load the level's secrets: " + e.Message); }
+            try { LoadLayers(file.Substring(0, file.Length - 5) + ".layers"); }
+            catch (Exception e) { log.Warning("Could not load the level's layers: " + e.Message); }
             var rects = MapMemory.WithFound(floorRects);
             mapLine = "{\"t\":\"map\",\"lvl\":\"L" + levelId + "\",\"r\":" + rects + ",\"q\":[]}";
             mapAt = 0;

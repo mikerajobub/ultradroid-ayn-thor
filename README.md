@@ -24,6 +24,8 @@ affiliated with New Blood Interactive or the port's author. Please support the d
 - **Map memory**: the minimap starts dark and shows only what you have been near (inside the pentagram's ring).
   Start and exit are marked; secret places stay off the map until you find them; terminals, checkpoints, weapons,
   items and taken secrets get icons. Tap the middle of the map for the whole explored area, or **i** for help.
+  Unexplored ground is gray, closed doors stop the reveal, and floors at other heights stay out of focus
+  until you land at that level.
 - **SETTINGS** on the bottom screen (while paused or in a menu): aim assist strength, and separate left/right
   and up/down look speed, map zoom, map rotation, enemy dot size,
   and the target marker's size, shape and color

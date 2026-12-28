@@ -11,6 +11,7 @@ namespace ThorCompanion
     {
         const int Color = unchecked((int)0xFF00F6FF); // cyan: nothing else on the map is cool-toned
         const int Core = unchecked((int)0xFFFFFFFF);
+        const int Fog = unchecked((int)0xFF45454D);    // as Explorer.java's GRAY
         const float Grow = 2.4f;                      // outline width in world units; dots end up ~4x wider
 
         static bool failed, applied;
@@ -112,7 +113,8 @@ namespace ThorCompanion
             Dots(view, "enemyCore", Core, Grow / 2f, both, round);
 
             // The plain range rings and solid wedge give way to the overlay.
-            SetColor(Field(refs, view, "ringPaint", "Landroid/graphics/Paint;"), 0);
+            // They are drawn under the map, so filled out to the whole screen they are the gray of unseen ground.
+            Dots(view, "ringPaint", Fog, 6000f, both, round);
             SetColor(Field(refs, view, "conePaint", "Landroid/graphics/Paint;"), 0);
             lastFov = fov;
             Overlay(view);

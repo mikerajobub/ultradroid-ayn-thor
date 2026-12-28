@@ -32,6 +32,11 @@ namespace ThorCompanion
         static readonly List<Vector2> exits = new List<Vector2>();
         static readonly List<(int kind, float x, float z)> things = new List<(int, float, float)>();
         static Vector2? start;
+        // Doors and the floor each one bars, taken when first seen (while still shut).
+        static readonly List<(Door door, (float x0, float z0, float x1, float z1) rect)> doors = new();
+        static float nextDoors;
+        static string shut = "";
+        static bool look; // a door has moved: see again from here
         static float nextScan;
         static string sent = "";
 
@@ -39,6 +44,7 @@ namespace ThorCompanion
         {
             explored.Clear(); secrets.Clear(); exits.Clear(); things.Clear();
             start = null; nextScan = 0f; sent = "";
+            doors.Clear(); nextDoors = 0f; shut = ""; look = false;
             Settings.MapForget();
         }
 
@@ -86,13 +92,6 @@ namespace ThorCompanion
             return sb.Append(']').ToString();
         }
 
-        static bool Revealed(float x, float z)
-        {
-            foreach (var p in explored)
-                if ((p.x - x) * (p.x - x) + (p.y - z) * (p.y - z) <= Radius * Radius) return true;
-            return false;
-        }
-
         // Returns true when a secret place has just been found, so the layout has to be sent again.
         public static bool Update(NewMovement nm, bool inControl)
         {
@@ -102,17 +101,19 @@ namespace ThorCompanion
             if (!inControl) return false;
             start ??= new Vector2(p.x, p.z);
 
+            if (Time.unscaledTime >= nextScan) { nextScan = Time.unscaledTime + 2f; Scan(); }
+            if (Time.unscaledTime >= nextDoors) { nextDoors = Time.unscaledTime + 0.2f; Doors(); }
+
             bool near = false;
             for (int i = explored.Count - 1; i >= 0 && !near; i--)
                 near = (explored[i].x - p.x) * (explored[i].x - p.x) + (explored[i].y - p.z) * (explored[i].y - p.z) < 16f;
-            if (!near)
+            if (!near || look)
             {
+                look = false;
                 explored.Add(new Vector2(p.x, p.z));
                 Settings.MapExplore(p.x, p.z, Radius);
                 EnemyMarkers.Dirty(p.x, p.z, Radius);
             }
-
-            if (Time.unscaledTime >= nextScan) { nextScan = Time.unscaledTime + 2f; Scan(); }
 
             bool changed = false;
             foreach (var s in secrets)
@@ -131,8 +132,60 @@ namespace ThorCompanion
             return changed;
         }
 
+        // Tells the screen which doors are shut, whenever that changes.
+        static void Doors()
+        {
+            var closed = new List<(float x0, float z0, float x1, float z1)>();
+            var which = new StringBuilder();
+            for (int i = 0; i < doors.Count; i++)
+            {
+                var (door, rect) = doors[i];
+                if (door == null || door.open) continue;
+                closed.Add(rect);
+                which.Append(i).Append(' ');
+            }
+            if (which.ToString() == shut) return;
+            shut = which.ToString();
+            look = true;
+            Settings.MapDoors(closed);
+        }
+
+        // The floor a shut door bars: round its solid parts, at least 3 units thick and 2 units wider each side.
+        static bool Bars(Door door, out (float x0, float z0, float x1, float z1) rect)
+        {
+            float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
+            foreach (var c in door.GetComponentsInChildren<Collider>(true))
+            {
+                if (c == null || c.isTrigger) continue;
+                Bounds local;
+                var box = c.TryCast<BoxCollider>();
+                var mesh = c.TryCast<MeshCollider>();
+                if (box != null) local = new Bounds(box.center, box.size);
+                else if (mesh != null && mesh.sharedMesh != null) local = mesh.sharedMesh.bounds;
+                else continue;
+                for (int k = 0; k < 8; k++) // the corners, placed by hand: an inactive collider reports no bounds
+                {
+                    var corner = c.transform.TransformPoint(local.center + Vector3.Scale(local.extents,
+                        new Vector3((k & 1) == 0 ? -1 : 1, (k & 2) == 0 ? -1 : 1, (k & 4) == 0 ? -1 : 1)));
+                    x0 = Math.Min(x0, corner.x); x1 = Math.Max(x1, corner.x);
+                    z0 = Math.Min(z0, corner.z); z1 = Math.Max(z1, corner.z);
+                }
+            }
+            rect = default;
+            float w = x1 - x0, d = z1 - z0;
+            if (w < 0f || Math.Min(w, d) > 7f) return false; // no solid part, or a hatch lying flat
+            float growX = w <= d ? Math.Max(0f, 3f - w) / 2f : 2f, growZ = w <= d ? 2f : Math.Max(0f, 3f - d) / 2f;
+            rect = (x0 - growX, z0 - growZ, x1 + growX, z1 + growZ);
+            return true;
+        }
+
         static void Scan()
         {
+            foreach (var door in UnityEngine.Object.FindObjectsOfType<Door>(true))
+            {
+                if (door == null || doors.Exists(k => k.door == door)) continue;
+                if (Bars(door, out var rect)) doors.Add((door, rect));
+            }
             things.Clear();
             void Add<T>(int kind) where T : Component
             {
@@ -162,7 +215,7 @@ namespace ThorCompanion
             if (start is { } s0) list.Add((s0.x, s0.y, Start));
             foreach (var e in exits) list.Add((e.x, e.y, Exit));
             foreach (var (kind, x, z) in things)
-                if (Revealed(x, z) && !Hidden(x, z)) list.Add((x, z, kind));
+                if (Settings.MapSeen(x, z) && !Hidden(x, z)) list.Add((x, z, kind));
             foreach (var s in secrets)
                 if (s.Taken) list.Add((s.At.x, s.At.z, Star));
 

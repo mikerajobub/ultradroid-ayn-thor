@@ -97,6 +97,25 @@ namespace ThorCompanion
                 Tell("addIcon", "(IFF)V", new JValue(kind), new JValue(x), new JValue(z));
         }
 
+        public static void MapDoors(List<(float x0, float z0, float x1, float z1)> doors)
+        {
+            Tell("clearDoors", "()V");
+            foreach (var d in doors) Tell("addDoor", "(FFFF)V", new JValue(d.x0), new JValue(d.z0), new JValue(d.x1), new JValue(d.z1));
+        }
+
+        public static bool MapSeen(float x, float z) => explorer != null && JNI.CallStaticMethod<bool>(explorer,
+            JNI.GetStaticMethodID(explorer, "isSeen", "(FF)Z"), new JValue(x), new JValue(z));
+
+        public static void MapLayers(string lines)
+        {
+            if (explorer == null) return;
+            var text = JNI.NewString(lines);
+            Tell("setLayers", "(Ljava/lang/String;)V", new JValue(text));
+            text.Dispose();
+        }
+
+        public static void MapLayer(int index) => Tell("setLayer", "(I)V", new JValue(index));
+
         // The picture of a map icon; the caller releases it.
         public static JObject MapIcon(int kind) => explorer == null ? null : JNI.CallStaticObjectMethod<JObject>(explorer,
             JNI.GetStaticMethodID(explorer, "icon", "(I)Landroid/graphics/Bitmap;"), new JValue(kind));

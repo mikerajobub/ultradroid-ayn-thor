@@ -397,6 +397,9 @@ public final class ThorPanel {
             android.view.Choreographer.getInstance().postFrameCallback(this);
             try {
                 Object view = field(screen, "map");
+                Field brush = view.getClass().getDeclaredField("bmpPaint");
+                brush.setAccessible(true);
+                if (!(brush.get(view) instanceof SteadyPaint)) brush.set(view, new SteadyPaint());
                 Field f = view.getClass().getDeclaredField("mapBmp");
                 f.setAccessible(true);
                 android.graphics.Bitmap map = (android.graphics.Bitmap) f.get(view);
@@ -408,6 +411,12 @@ public final class ThorPanel {
             } catch (Exception e) { android.util.Log.w("ThorPanel", "restyle", e); }
         }
     };
+
+    // The app pulses its map's opacity; over the gray fog that would flicker, so the paint ignores it.
+    private static final class SteadyPaint extends android.graphics.Paint {
+        SteadyPaint() { setFilterBitmap(false); }
+        @Override public void setAlpha(int alpha) { }
+    }
 
     private static android.graphics.Bitmap styled(android.graphics.Bitmap map) {
         int w = map.getWidth(), h = map.getHeight();
@@ -445,7 +454,11 @@ public final class ThorPanel {
 
         int[] haze = new int[far + 1];
         for (int v = 0; v < far; v++) haze[v] = (int) (220 * Math.pow(1.0 - v / (double) far, 1.6)) << 24 | 0xB00C06;
-        for (int i = 0; i < in.length; i++) out[i] = (in[i] >>> 24) != 0 ? 0xFF190303 : haze[d[i]];
+        for (int i = 0; i < in.length; i++) {
+            if ((in[i] >>> 24) != 0) { out[i] = 0xFF190303; continue; }
+            int a = haze[d[i]] >>> 24;    // the haze over the black void, opaque: only unseen ground is see-through
+            out[i] = 0xFF000000 | (11 + (176 - 11) * a / 255) << 16 | (5 + (12 - 5) * a / 255) << 8 | (4 + (6 - 4) * a / 255);
+        }
         for (int y = 0; y < h; y++)
             for (int x = 0, i = y * w; x < w; x++, i++) {
                 if ((in[i] >>> 24) == 0 || ((in[i] >> 16) & 255) <= 150) continue; // not a wall outline

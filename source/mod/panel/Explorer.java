@@ -9,8 +9,6 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
@@ -23,27 +21,80 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 
 public final class Explorer {
+    static final int GRAY = 0xFF45454D; // never seen
     private static final ArrayList<float[]> explored = new ArrayList<>(); // x, z, radius in world units
     private static final ArrayList<float[]> icons = new ArrayList<>();    // kind, x, z
     private static Bitmap full, seen;                                     // the whole styled map, and what shows
     private static float minX, minZ, ppu = 1f;
     private static volatile float playerX, playerZ, playerYaw;
     private static volatile long playerAt;
+    private static final ArrayList<float[]> doors = new ArrayList<>();    // closed ones: x0, z0, x1, z1
+    private static final int FLOOR = 0xFF190303, DILATE = 10;            // floor colour; reach into walls, pixels
+    private static int[] fullPx, seenPx;
+    private static byte[] shown;                                          // pixels the player has seen
+    private static int width, height, left, top, right, bottom;           // and the box round them
+    private static String geometry = "";
+    // One layer per height. The one stood on is drawn sharp; the floors of the others show through out of focus.
+    private static final ArrayList<float[]> layers = new ArrayList<>();   // floor rectangles x0, z0, x1, z1, ...
+    private static final java.util.HashMap<Integer, byte[]> masks = new java.util.HashMap<>();
+    private static final java.util.HashMap<Integer, Integer> applied = new java.util.HashMap<>();
+    private static int layer, gw, gh;
+    private static float[] cover;                                         // other layers' floor, per coarse cell
+    private static boolean[] lit;                                         // coarse cells that have been in range
+    private static final float CELL = 4f;                                 // coarse cell, world units
+    private static final int GHOST = 0x8A3A22;
 
     // ---------------------------------------------------------------- called by the mod
 
     public static synchronized void forget() {
         explored.clear();
         icons.clear();
+        doors.clear();
         full = seen = null;
+        fullPx = seenPx = null;
+        shown = null;
+        geometry = "";
+        layers.clear();
+        masks.clear();
+        applied.clear();
+        layer = 0;
+        lit = null;
     }
+
+    // One line per layer: lowest height, highest, then rectangles.
+    public static synchronized void setLayers(String text) {
+        layers.clear();
+        for (String line : text.split("\n")) {
+            String[] v = line.trim().split(" ");
+            if (v.length < 6) continue;
+            float[] rects = new float[v.length - 2];
+            for (int i = 2; i < v.length; i++) rects[i - 2] = Float.parseFloat(v[i]);
+            layers.add(rects);
+        }
+    }
+
+    public static synchronized void setLayer(int index) { layer = index; }
 
     public static synchronized void explore(float x, float z, float radius) {
         float[] spot = { x, z, radius };
         explored.add(spot);
-        if (seen != null) reveal(new Canvas(seen), spot);
+        if (lit != null) light(spot);
+        if (seen != null) {
+            reveal(spot, true);
+            applied.put(layer, explored.size());
+        }
     }
 
+    public static synchronized void clearDoors() { doors.clear(); }
+    public static synchronized void addDoor(float x0, float z0, float x1, float z1) { doors.add(new float[] { x0, z0, x1, z1 }); }
+
+    public static synchronized boolean isSeen(float x, float z) {
+        if (shown == null) return false;
+        int px = (int) ((x - minX) * ppu), py = (int) ((z - minZ) * ppu);
+        if (px < 0 || py < 0 || px >= width || py >= height) return false;
+        for (byte[] mask : masks.values()) if (mask[py * width + px] != 0) return true;
+        return false;
+    }
     public static void player(float x, float z, float yaw) {
         playerX = x; playerZ = z; playerYaw = yaw;
         playerAt = SystemClock.uptimeMillis();
@@ -60,10 +111,35 @@ public final class Explorer {
         minX = number(view, "mapMinX");
         minZ = number(view, "mapMinZ");
         ppu = number(view, "ppu");
-        seen = Bitmap.createBitmap(whole.getWidth(), whole.getHeight(), Bitmap.Config.ARGB_8888);
-        seen.setPixel(0, 0, whole.getPixel(0, 0)); // the "styled" mark
-        Canvas canvas = new Canvas(seen);
-        for (float[] spot : explored) reveal(canvas, spot);
+        width = whole.getWidth();
+        height = whole.getHeight();
+        fullPx = new int[width * height];
+        whole.getPixels(fullPx, 0, width, 0, 0, width, height);
+        seenPx = new int[width * height];
+        String now = width + " " + height + " " + minX + " " + minZ + " " + ppu;
+        if (!now.equals(geometry)) {
+            geometry = now;
+            masks.clear();
+            applied.clear();
+            left = width; top = height; right = bottom = 0;
+            gw = (int) (width / ppu / CELL) + 2;
+            gh = (int) (height / ppu / CELL) + 2;
+            lit = new boolean[gw * gh];
+            for (float[] spot : explored) light(spot);
+        }
+        cover = others();
+        shown = masks.get(layer);
+        if (shown == null) masks.put(layer, shown = new byte[width * height]);
+        // landing on a layer brings into focus what had been in range of it from elsewhere
+        Integer done = applied.get(layer);
+        for (int i = done == null ? 0 : done; i < explored.size(); i += 3) reveal(explored.get(i), false);
+        if (!explored.isEmpty()) reveal(explored.get(explored.size() - 1), false); // a secret place may be new
+        applied.put(layer, explored.size());
+        for (int y = 0, i = 0; y < height; y++)
+            for (int x = 0; x < width; x++, i++) seenPx[i] = shown[i] != 0 ? fullPx[i] : ghost(x, y);
+        seenPx[0] = fullPx[0]; // the "styled" mark
+        seen = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        seen.setPixels(seenPx, 0, width, 0, 0, width, height);
         return seen;
     }
 
@@ -73,18 +149,138 @@ public final class Explorer {
         return f.getFloat(owner);
     }
 
-    private static final Paint copy = new Paint();
-    static { copy.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC)); }
-
-    private static void reveal(Canvas canvas, float[] spot) {
-        Path circle = new Path();
-        circle.addCircle((spot[0] - minX) * ppu, (spot[1] - minZ) * ppu, spot[2] * ppu, Path.Direction.CW);
-        canvas.save();
-        canvas.clipPath(circle);
-        canvas.drawBitmap(full, 0, 0, copy);
-        canvas.restore();
+    // How much of each coarse cell is floor on a layer other than the one stood on.
+    private static float[] others() {
+        float[] out = new float[gw * gh], own = new float[gw * gh];
+        for (int n = 0; n < layers.size(); n++) {
+            float[] r = layers.get(n), into = n == layer ? own : out;
+            float[] one = new float[gw * gh];
+            for (int i = 0; i + 3 < r.length; i += 4)
+                for (float z = r[i + 1]; z < r[i + 3]; z += 2f)
+                    for (float x = r[i]; x < r[i + 2]; x += 2f) {
+                        int cx = (int) ((x - minX) / CELL), cz = (int) ((z - minZ) / CELL);
+                        if (cx >= 0 && cz >= 0 && cx < gw && cz < gh) one[cz * gw + cx] += 4f / (CELL * CELL);
+                    }
+            for (int i = 0; i < one.length; i++) into[i] = Math.max(into[i], Math.min(one[i], 1f));
+        }
+        for (int i = 0; i < out.length; i++) out[i] = Math.max(0f, out[i] - own[i]);
+        return out;
     }
 
+    // Puts the cells inside a spot's ring in range, unless a closed door is in the way.
+    private static void light(float[] spot) {
+        float r = spot[2];
+        int x0 = Math.max((int) ((spot[0] - r - minX) / CELL), 0), x1 = Math.min((int) ((spot[0] + r - minX) / CELL), gw - 1);
+        int z0 = Math.max((int) ((spot[1] - r - minZ) / CELL), 0), z1 = Math.min((int) ((spot[1] + r - minZ) / CELL), gh - 1);
+        for (int cz = z0; cz <= z1; cz++)
+            for (int cx = x0; cx <= x1; cx++) {
+                float x = minX + (cx + 0.5f) * CELL, z = minZ + (cz + 0.5f) * CELL;
+                if (lit[cz * gw + cx] || (x - spot[0]) * (x - spot[0]) + (z - spot[1]) * (z - spot[1]) > r * r) continue;
+                if (!barred(spot[0], spot[1], x, z)) lit[cz * gw + cx] = true;
+            }
+    }
+
+    private static boolean barred(float x0, float z0, float x1, float z1) {
+        for (float[] d : doors) {
+            if (x0 > d[0] - 3 && x0 < d[2] + 3 && z0 > d[1] - 3 && z0 < d[3] + 3) continue; // standing in it
+            float from = 0f, to = 1f, dx = x1 - x0, dz = z1 - z0;
+            for (int side = 0; side < 4 && from <= to; side++) {
+                float p = side == 0 ? -dx : side == 1 ? dx : side == 2 ? -dz : dz;
+                float q = side == 0 ? x0 - d[0] : side == 1 ? d[2] - x0 : side == 2 ? z0 - d[1] : d[3] - z0;
+                if (p == 0f) { if (q < 0f) from = 2f; }
+                else if (p < 0f) from = Math.max(from, q / p);
+                else to = Math.min(to, q / p);
+            }
+            if (from <= to) return true;
+        }
+        return false;
+    }
+
+    // The out-of-focus picture of the other layers at a pixel: coarse cells, blended into each other.
+    private static int ghost(int px, int py) {
+        if (lit == null || layers.size() < 2) return 0;
+        float fx = px / ppu / CELL - 0.5f, fy = py / ppu / CELL - 0.5f;
+        int cx = (int) Math.floor(fx), cy = (int) Math.floor(fy);
+        float ax = fx - cx, ay = fy - cy, sum = 0f;
+        for (int k = 0; k < 4; k++) {
+            int x = cx + (k & 1), y = cy + (k >> 1);
+            if (x < 0 || y < 0 || x >= gw || y >= gh || !lit[y * gw + x]) continue;
+            sum += cover[y * gw + x] * ((k & 1) == 0 ? 1f - ax : ax) * ((k >> 1) == 0 ? 1f - ay : ay);
+        }
+        int alpha = (int) (sum * 170f);
+        return alpha <= 0 ? 0 : alpha << 24 | GHOST;
+    }
+
+    // Marks what can be seen from a spot: the floor reachable inside the ring without crossing a closed door, and
+    // the walls (and their haze) round that floor. The door the player stands in does not stop it.
+    private static void reveal(float[] spot, boolean draw) {
+        int cx = (int) ((spot[0] - minX) * ppu), cy = (int) ((spot[1] - minZ) * ppu), r = (int) (spot[2] * ppu);
+        int x0 = Math.max(cx - r, 0), x1 = Math.min(cx + r, width - 1), y0 = Math.max(cy - r, 0), y1 = Math.min(cy + r, height - 1);
+        if (x0 > x1 || y0 > y1) return;
+        if (draw) {
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++) if (shown[y * width + x] == 0) seenPx[y * width + x] = ghost(x, y);
+            seen.setPixels(seenPx, y0 * width + x0, width, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        }
+        int w = x1 - x0 + 1, h = y1 - y0 + 1;
+        byte[] state = new byte[w * h]; // 1 door, 2 reached
+        for (float[] d : doors) {
+            if (spot[0] > d[0] - 3 && spot[0] < d[2] + 3 && spot[1] > d[1] - 3 && spot[1] < d[3] + 3) continue;
+            for (int y = Math.max((int) ((d[1] - minZ) * ppu), y0); y <= Math.min((int) ((d[3] - minZ) * ppu), y1); y++)
+                for (int x = Math.max((int) ((d[0] - minX) * ppu), x0); x <= Math.min((int) ((d[2] - minX) * ppu), x1); x++)
+                    state[(y - y0) * w + x - x0] = 1;
+        }
+
+        // the floor pixel to start from: the player may be on an outline
+        int start = -1, best = 101;
+        for (int y = Math.max(cy - 10, y0); y <= Math.min(cy + 10, y1); y++)
+            for (int x = Math.max(cx - 10, x0); x <= Math.min(cx + 10, x1); x++) {
+                int far = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                if (far < best && fullPx[y * width + x] == FLOOR && state[(y - y0) * w + x - x0] == 0) { best = far; start = (y - y0) * w + x - x0; }
+            }
+        if (start < 0) return; // in the air over nothing
+
+        int[] queue = new int[w * h];
+        int head = 0, tail = 0;
+        queue[tail++] = start;
+        state[start] = 2;
+        while (head < tail) {
+            int i = queue[head++], x = i % w, y = i / w;
+            for (int k = 0; k < 4; k++) {
+                int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0), ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int n = ny * w + nx, dx = nx + x0 - cx, dy = ny + y0 - cy;
+                if (state[n] != 0 || dx * dx + dy * dy > r * r || fullPx[(ny + y0) * width + nx + x0] != FLOOR) continue;
+                state[n] = 2;
+                queue[tail++] = n;
+            }
+        }
+        // out from that floor into whatever is not floor, a few pixels
+        int ring = 0;
+        for (int step = 0; step < DILATE && ring < tail; step++) {
+            int end = tail;
+            for (; ring < end; ring++) {
+                int i = queue[ring], x = i % w, y = i / w;
+                for (int k = 0; k < 8; k++) {
+                    int nx = x + (k == 0 || k == 4 || k == 5 ? 1 : k == 1 || k == 6 || k == 7 ? -1 : 0);
+                    int ny = y + (k == 2 || k == 4 || k == 6 ? 1 : k == 3 || k == 5 || k == 7 ? -1 : 0);
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    int n = ny * w + nx;
+                    if (state[n] == 2 || state[n] == 3 || fullPx[(ny + y0) * width + nx + x0] == FLOOR && state[n] != 1) continue;
+                    if (state[n] == 0) queue[tail++] = n; // a door shows its near side and goes no further
+                    state[n] = 3;
+                }
+            }
+        }
+        for (int i = 0; i < tail; i++) {
+            int x = queue[i] % w + x0, y = queue[i] / w + y0, at = y * width + x;
+            shown[at] = 1;
+            if (draw) seenPx[at] = fullPx[at];
+            left = Math.min(left, x); right = Math.max(right, x);
+            top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+        if (draw) seen.setPixels(seenPx, y0 * width + x0, width, x0, y0, w, h);
+    }
     // ---------------------------------------------------------------- icons
 
     // 0 start, 1 exit, 2 secret, 3 terminal, 4 checkpoint, 5 weapon, 6 item
@@ -164,7 +360,8 @@ public final class Explorer {
 
         TextView text = new TextView(context);
         text.setText("MAP MEMORY\n\n"
-                + "The map starts dark. You reveal it by moving: everything inside the pentagram's ring is remembered. "
+                + "The map starts under gray fog. You clear it by moving: what is inside the pentagram's ring and not behind a closed door is remembered. "
+            + "Floors at other heights show out of focus until you land at that level. "
                 + "The ring is your reveal radius, and it grows and shrinks with MAP ZOOM so it always shows the true range.\n\n"
                 + "The start (green flag) and the exit (red X) are marked from the beginning.\n\n"
                 + "Secret places stay off the map until you find them. A secret you take is marked with a pink star. "
@@ -246,10 +443,13 @@ public final class Explorer {
 
         protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
-            c.drawColor(0xFC0B0504);
+            c.drawColor(GRAY); // the fog of war
             synchronized (Explorer.class) {
                 x0 = x1 = playerX; z0 = z1 = playerZ;
-                for (float[] spot : explored) include(spot[0], spot[1], spot[2]);
+                if (right > left && ppu > 0) {
+                    include(minX + left / ppu, minZ + top / ppu, 0f);
+                    include(minX + right / ppu, minZ + bottom / ppu, 0f);
+                }
                 for (float[] icon : icons) include(icon[1], icon[2], 6f);
                 float scale = 0.9f * Math.min(w / Math.max(x1 - x0, 220f), (h - 120) / Math.max(z1 - z0, 190f));
                 float cx = w / 2f, cy = h / 2f, mx = (x0 + x1) / 2f, mz = (z0 + z1) / 2f;
