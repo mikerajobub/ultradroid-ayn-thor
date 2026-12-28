@@ -24,6 +24,8 @@ namespace ThorCompanion
         static float next;
         static bool failed;
 
+        public static bool Unavailable => failed; // no thorpanel.dex: nothing restyles the map
+
         public static void Update(MelonLogger.Instance log)
         {
             if (failed || Time.unscaledTime < next) return;
@@ -75,13 +77,29 @@ namespace ThorCompanion
             finally { RadarStyle.Release(refs); java.Release(); }
         }
 
-        // Draws the map's floor dark black-red. Java does it: the mod's JNI layer cannot pass a float array.
-        public static void TintMap(JObject paint)
+        static JClass explorer;
+
+        static void Tell(string method, string signature, params JValue[] args)
         {
-            if (panel == null) return;
-            JNI.CallStaticVoidMethod(panel,
-                JNI.GetStaticMethodID(panel, "tintMap", "(Ljava/lang/Object;)V"), new JValue(paint));
+            if (explorer != null)
+                JNI.CallStaticVoidMethod(explorer, JNI.GetStaticMethodID(explorer, method, signature), args);
         }
+
+        public static void MapForget() => Tell("forget", "()V");
+        public static void MapExplore(float x, float z, float radius) =>
+            Tell("explore", "(FFF)V", new JValue(x), new JValue(z), new JValue(radius));
+        public static void MapPlayer(float x, float z, float yaw) =>
+            Tell("player", "(FFF)V", new JValue(x), new JValue(z), new JValue(yaw));
+        public static void MapIcons(List<(float x, float z, int kind)> icons)
+        {
+            Tell("clearIcons", "()V");
+            foreach (var (x, z, kind) in icons)
+                Tell("addIcon", "(IFF)V", new JValue(kind), new JValue(x), new JValue(z));
+        }
+
+        // The picture of a map icon; the caller releases it.
+        public static JObject MapIcon(int kind) => explorer == null ? null : JNI.CallStaticObjectMethod<JObject>(explorer,
+            JNI.GetStaticMethodID(explorer, "icon", "(I)Landroid/graphics/Bitmap;"), new JValue(kind));
 
         static int Read(string name) =>
             JNI.CallStaticMethod<int>(panel, JNI.GetStaticMethodID(panel, name, "()I"));
@@ -95,6 +113,9 @@ namespace ThorCompanion
                 Java.Method("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
                 new JValue(java.Text("thorpanel.ThorPanel")));
             panel = JNI.NewGlobalRef<JClass>(loaded);
+            explorer = JNI.NewGlobalRef<JClass>(JNI.CallObjectMethod<JClass>(loader,
+                Java.Method("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
+                new JValue(java.Text("thorpanel.Explorer"))));
             log.Msg("Sliders loaded");
             return true;
         }

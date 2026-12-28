@@ -21,6 +21,9 @@ affiliated with New Blood Interactive or the port's author. Please support the d
 ## What you get
 - Bottom screen: whole-level map, radar with a different marker per enemy tier, health, stamina, speed, weapon
 - Loading animations (plus the boot video with the PC build), a spinning pentagram while loading and on the scoreboard
+- **Map memory**: the minimap starts dark and shows only what you have been near (inside the pentagram's ring).
+  Start and exit are marked; secret places stay off the map until you find them; terminals, checkpoints, weapons,
+  items and taken secrets get icons. Tap the middle of the map for the whole explored area, or **i** for help.
 - **SETTINGS** on the bottom screen (while paused or in a menu): aim assist strength, and separate left/right
   and up/down look speed, map zoom, map rotation, enemy dot size,
   and the target marker's size, shape and color

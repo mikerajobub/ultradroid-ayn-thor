@@ -52,7 +52,11 @@ public final class ThorPanel {
         ui.post(new Runnable() {
             public void run() {
                 if (presentation == screen) return;
-                try { build((Presentation) presentation); }
+                try {
+                    build((Presentation) presentation);
+                    android.view.Choreographer.getInstance().removeFrameCallback(restyle);
+                    android.view.Choreographer.getInstance().postFrameCallback(restyle);
+                }
                 catch (Exception e) { android.util.Log.w("ThorPanel", "build", e); }
             }
         });
@@ -164,6 +168,9 @@ public final class ThorPanel {
         p.addContentView(preview, new FrameLayout.LayoutParams(-1, -1)); // behind the panel
         p.addContentView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         p.addContentView(button, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        Explorer.attach(p, font);
+        button.bringToFront();
+        panel.bringToFront();
         ui.removeCallbacks(tick);
         ui.post(tick);
     }
@@ -380,14 +387,75 @@ public final class ThorPanel {
         });
     }
 
-    // Set on the paint the app draws its level picture with, so a redrawn map is never seen in the old colour.
-    // Each line maps one channel: the floor turns dark black-red and the wall outlines keep their orange.
-    public static void tintMap(Object paint) {
-        ((android.graphics.Paint) paint).setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[] {
-                1.394f, 0, 0, 0, -100.4f,   // red:   90 -> 25, 255 -> 255
-                0, 1.471f, 0, 0, -49.9f,    // green: 36 -> 3, 106 -> 106
-                0, 0, 1, 0, -13f,           // blue:  16 -> 3
-                0, 0, 0, 1, 0 }));
+    // The app's level picture is restyled before it is ever drawn: bold orange walls, a dark black-red floor and
+    // a red haze outside the walls that fades into black. Frame callbacks run ahead of drawing in the same frame,
+    // so a freshly redrawn map is never seen in the app's own style. MARK, in the corner pixel, says it is done
+    // (the mod's copies keep it, and the mod waits for it before painting markers).
+    private static final int MARK = 0xFF010203, HAZE = 24; // haze width in bitmap pixels
+    private static final android.view.Choreographer.FrameCallback restyle = new android.view.Choreographer.FrameCallback() {
+        public void doFrame(long time) {
+            android.view.Choreographer.getInstance().postFrameCallback(this);
+            try {
+                Object view = field(screen, "map");
+                Field f = view.getClass().getDeclaredField("mapBmp");
+                f.setAccessible(true);
+                android.graphics.Bitmap map = (android.graphics.Bitmap) f.get(view);
+                if (map == null || map.getPixel(0, 0) == MARK) return;
+                long start = android.os.SystemClock.uptimeMillis();
+                f.set(view, Explorer.fog(view, styled(map)));
+                android.util.Log.i("ThorPanel", "map restyled " + map.getWidth() + "x" + map.getHeight() + " in "
+                        + (android.os.SystemClock.uptimeMillis() - start) + " ms");
+            } catch (Exception e) { android.util.Log.w("ThorPanel", "restyle", e); }
+        }
+    };
+
+    private static android.graphics.Bitmap styled(android.graphics.Bitmap map) {
+        int w = map.getWidth(), h = map.getHeight();
+        int[] in = new int[w * h], out = new int[w * h];
+        map.getPixels(in, 0, w, 0, 0, w, h);
+
+        // distance from the level's shapes, in thirds of a pixel (two sweeps)
+        int far = HAZE * 3;
+        int[] d = new int[w * h];
+        for (int i = 0; i < d.length; i++) d[i] = (in[i] >>> 24) != 0 ? 0 : far;
+        for (int y = 0; y < h; y++)
+            for (int x = 0, i = y * w; x < w; x++, i++) {
+                int v = d[i];
+                if (v == 0) continue;
+                if (x > 0) v = Math.min(v, d[i - 1] + 3);
+                if (y > 0) {
+                    v = Math.min(v, d[i - w] + 3);
+                    if (x > 0) v = Math.min(v, d[i - w - 1] + 4);
+                    if (x < w - 1) v = Math.min(v, d[i - w + 1] + 4);
+                }
+                d[i] = v;
+            }
+        for (int y = h - 1; y >= 0; y--)
+            for (int x = w - 1, i = y * w + x; x >= 0; x--, i--) {
+                int v = d[i];
+                if (v == 0) continue;
+                if (x < w - 1) v = Math.min(v, d[i + 1] + 3);
+                if (y < h - 1) {
+                    v = Math.min(v, d[i + w] + 3);
+                    if (x < w - 1) v = Math.min(v, d[i + w + 1] + 4);
+                    if (x > 0) v = Math.min(v, d[i + w - 1] + 4);
+                }
+                d[i] = v;
+            }
+
+        int[] haze = new int[far + 1];
+        for (int v = 0; v < far; v++) haze[v] = (int) (220 * Math.pow(1.0 - v / (double) far, 1.6)) << 24 | 0xB00C06;
+        for (int i = 0; i < in.length; i++) out[i] = (in[i] >>> 24) != 0 ? 0xFF190303 : haze[d[i]];
+        for (int y = 0; y < h; y++)
+            for (int x = 0, i = y * w; x < w; x++, i++) {
+                if ((in[i] >>> 24) == 0 || ((in[i] >> 16) & 255) <= 150) continue; // not a wall outline
+                for (int yy = Math.max(y - 1, 0); yy <= Math.min(y + 1, h - 1); yy++)
+                    for (int xx = Math.max(x - 1, 0); xx <= Math.min(x + 1, w - 1); xx++) out[yy * w + xx] = 0xFFFF6A1A;
+            }
+        out[0] = MARK;
+        android.graphics.Bitmap made = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        made.setPixels(out, 0, w, 0, 0, w, h);
+        return made;
     }
 
     public static void cardEnd() { ui.post(end); }
@@ -476,9 +544,14 @@ public final class ThorPanel {
             float u = Math.min(w, h), cx = w / 2f, cy = h / 2f;
             float zoom = base * mapZoom / 100f;
             float sc = u * zoom / 80f;                // screen px per world unit, as MapView has it
-            float edge = sc / 3f;
+            float edge = sc;                            // the bold walls
             paint.setAntiAlias(false);
             paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(0x2CB00C06);               // the red haze outside the walls
+            for (int k = 5; k > 0; k--)
+                for (float[] r : ROOMS)
+                    c.drawRect(cx + r[0] * sc - edge - k * sc * 1.6f, cy - r[3] * sc - edge - k * sc * 1.6f,
+                               cx + r[2] * sc + edge + k * sc * 1.6f, cy - r[1] * sc + edge + k * sc * 1.6f, paint);
             for (int pass = 0; pass < 2; pass++) {
                 paint.setColor(pass == 0 ? 0xFFFF6A1A : 0xFF190303);
                 float grow = pass == 0 ? edge : 0f;   // outlines first, so joined rooms share one outline
@@ -488,8 +561,12 @@ public final class ThorPanel {
             // view cone and player: fixed on screen
             paint.setStrokeWidth(pix * 3); // as thick as the live map's lines
             paint.setColor(0x6A30FF60);
-            c.drawLine(cx, cy, cx - u * 0.338f, cy - u * 0.249f, paint);
-            c.drawLine(cx, cy, cx + u * 0.338f, cy - u * 0.249f, paint);
+            float ring = u * zoom * 38.08f / 80f;  // the reveal radius at this zoom (MapMemory.cs)
+            c.drawLine(cx, cy, cx - ring * 0.805f, cy - ring * 0.593f, paint);
+            c.drawLine(cx, cy, cx + ring * 0.805f, cy - ring * 0.593f, paint);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            c.drawArc(cx - ring, cy - ring, cx + ring, cy + ring, -143.6f, 107.2f, false, paint);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
             float a = u * 0.02f;
             android.graphics.Path arrow = new android.graphics.Path();
             arrow.moveTo(cx, cy - a * 1.5f); arrow.lineTo(cx + a, cy + a); arrow.lineTo(cx, cy + a * 0.45f);
@@ -560,11 +637,15 @@ public final class ThorPanel {
             panel.setVisibility(View.GONE);
             preview.setVisibility(View.GONE);
         }
+        Explorer.update(covered, panel.getVisibility() == View.VISIBLE);
         if (covered) return; // leave the touch flag as it is
 
         Window window = screen.getWindow();
         boolean ignoring = (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0;
-        if (away && ignoring) window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-        if (!away && !ignoring) window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        // Touchable in a level too, for the map and the "i", but never focusable: a tap must not take the
+        // controller away from the game.
+        if ((window.getAttributes().flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0)
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        if (ignoring) window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
     }
 }

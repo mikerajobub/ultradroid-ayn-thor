@@ -115,7 +115,6 @@ namespace ThorCompanion
             SetColor(Field(refs, view, "ringPaint", "Landroid/graphics/Paint;"), 0);
             SetColor(Field(refs, view, "conePaint", "Landroid/graphics/Paint;"), 0);
             lastFov = fov;
-            Settings.TintMap(Field(refs, view, "bmpPaint", "Landroid/graphics/Paint;"));
             Overlay(view);
             ZoomOut(view);
             return true;
@@ -207,7 +206,8 @@ namespace ThorCompanion
                 new JValue(0f), new JValue(0f), new JValue((float)w), new JValue((float)h), new JValue(shading));
 
             float cx = w / 2f, cy = h / 2f, u = Math.Min(w, h);
-            float r = u * 0.42f, turn = UnityEngine.Time.unscaledTime * ScreenCurtain.Idle % 3600f;
+            float zoomNow = JNI.GetField<float>(view, JNI.GetFieldID(viewType, "zoom", "F"));
+            float r = MapMemory.Radius * zoomNow * u / 80f, turn = UnityEngine.Time.unscaledTime * ScreenCurtain.Idle % 3600f;
             var setColor = JNI.GetMethodID(paintClass, "setColor", "(I)V");
             var setWidth = JNI.GetMethodID(paintClass, "setStrokeWidth", "(F)V");
             var circle = JNI.GetMethodID(canvasType, "drawCircle", "(FFFLandroid/graphics/Paint;)V");
@@ -256,6 +256,12 @@ namespace ThorCompanion
                 JNI.CallVoidMethod(canvas, line, new JValue(cx), new JValue(cy),
                     new JValue(cx + reach * MathF.Cos(a)), new JValue(cy + reach * MathF.Sin(a)), new JValue(pen));
             }
+            // The stretch of the pentagram's ring between the two sides, in the same green.
+            Stroke(1.5f, 0x6A30FF60);
+            JNI.CallVoidMethod(canvas, JNI.GetMethodID(canvasType, "drawArc", "(FFFFFFZLandroid/graphics/Paint;)V"),
+                new JValue(cx - reach), new JValue(cy - reach), new JValue(cx + reach), new JValue(cy + reach),
+                new JValue(-90f + heading - lastFov / 2f), new JValue((float)lastFov), new JValue(false), new JValue(pen));
+            Stroke(1f, 0x6A30FF60);
             Keep(JNI.CallObjectMethod<JObject>(vignette, setShader, new JValue(overlays[back])));
         }
 

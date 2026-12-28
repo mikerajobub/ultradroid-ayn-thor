@@ -40,6 +40,7 @@ namespace ThorCompanion
         string pendingState;               // newest state line only; older ones are dropped
         readonly AutoResetEvent wake = new AutoResetEvent(false);
         string mapLine;
+        string floorRects; // the campaign layout without secret places
         string readyScene = "";
         int levelId;
         float mapAt, nextState, nextSlow;
@@ -63,6 +64,9 @@ namespace ThorCompanion
         {
             levelId++;
             readyScene = "";
+            floorRects = null;
+            try { MapMemory.NewLevel(); }
+            catch (Exception e) { log.Warning("Could not reset the map memory: " + e.Message); }
             mapLine = null;
             job = null;
             mapAt = Time.unscaledTime + MapDelay;
@@ -227,6 +231,15 @@ namespace ThorCompanion
                 if (EnemyMarkers.Failed) Dot(ep.x, ep.z); // plain dots only if the markers cannot be drawn
             }
 
+            // The menus have a player object too, but nothing to explore.
+            if (!(SceneHelper.CurrentScene ?? "").Contains("Menu")
+                && MapMemory.Update(nm, InControl(nm)) && floorRects != null)
+            {
+                mapLine = "{\"t\":\"map\",\"lvl\":\"L" + levelId + "\",\"r\":" + MapMemory.WithFound(floorRects) + ",\"q\":[]}";
+                resendMap = true;
+            }
+            MapMemory.Icons(marks);
+
             (float, float, float)? pulse = null;
             if (InControl(nm)) pulse = (p.x, p.z, ViewAngle());
             EnemyMarkers.Draw(marks, yaw, pulse, log);
@@ -249,7 +262,10 @@ namespace ThorCompanion
             if (!scene.StartsWith("Level ")) return;
             var file = Path.Combine(MelonLoader.Utils.MelonEnvironment.ModsDirectory, "floors", scene.Substring(6) + ".json");
             if (!File.Exists(file)) return; // custom or unknown level: the collider scan still runs
-            var rects = File.ReadAllText(file).Trim();
+            floorRects = File.ReadAllText(file).Trim();
+            try { MapMemory.Load(file.Substring(0, file.Length - 5) + ".poi.json"); }
+            catch (Exception e) { log.Warning("Could not load the level's secrets: " + e.Message); }
+            var rects = MapMemory.WithFound(floorRects);
             mapLine = "{\"t\":\"map\",\"lvl\":\"L" + levelId + "\",\"r\":" + rects + ",\"q\":[]}";
             mapAt = 0;
             job = null;

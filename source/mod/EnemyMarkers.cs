@@ -24,6 +24,9 @@ namespace ThorCompanion
         static int back;
         static JObject pen, copyPen, beam;
         public static bool Failed { get; private set; }
+        static readonly List<(float x, float z, float r)> revealed = new(); // to repaint from the app's bitmap
+
+        public static void Dirty(float x, float z, float radius) => revealed.Add((x, z, radius));
 
         static T Keep<T>(T o) where T : JObject { if (o != null) refs.Add(o); return o; }
 
@@ -70,6 +73,12 @@ namespace ThorCompanion
         static (JObject bitmap, int cells) Sprite(int type)
         {
             if (sprites.TryGetValue(type, out var made)) return made;
+            if (type >= MapMemory.Icon)
+            {
+                var picture = Settings.MapIcon(type - MapMemory.Icon);
+                if (picture == null) return (null, 0);
+                return sprites[type] = (picture, 11); // 9 art pixels and the outline
+            }
             var art = EnemySprites.For(type);
             int cells = art.Length + 2; // room for the outline
             var factory = JNI.FindClass("android/graphics/Bitmap");
@@ -103,6 +112,9 @@ namespace ThorCompanion
             var mapField = JNI.GetFieldID(viewType, "mapBmp", "Landroid/graphics/Bitmap;");
             var shown = Keep(JNI.GetObjectField<JObject>(view, mapField));
             if (RadarStyle.Missing(shown)) return;
+            // Wait for ThorPanel to restyle a fresh map (it marks the corner pixel) before painting on it.
+            if (!Settings.Unavailable && JNI.CallMethod<int>(shown, Method("android/graphics/Bitmap", "getPixel", "(II)I"),
+                    new JValue(0), new JValue(0)) != unchecked((int)0xFF010203)) return;
             float minX = JNI.GetField<float>(view, JNI.GetFieldID(viewType, "mapMinX", "F"));
             float minZ = JNI.GetField<float>(view, JNI.GetFieldID(viewType, "mapMinZ", "F"));
             float scale = JNI.GetField<float>(view, JNI.GetFieldID(viewType, "ppu", "F"));
@@ -125,6 +137,11 @@ namespace ThorCompanion
                     drawn[i].Clear();
                 }
             }
+
+            foreach (var (wx, wz, wr) in revealed)
+                foreach (var list in drawn)
+                    list.Add(((wx - minX) * scale, (wz - minZ) * scale, wr * scale + 2f));
+            revealed.Clear();
 
             back ^= 1;
             var marksHere = drawn[back];
@@ -150,7 +167,7 @@ namespace ThorCompanion
             if (pulse is { } sweep) // drawn first, so the markers stay on top of it
             {
                 float zoomLevel = JNI.GetField<float>(view, JNI.GetFieldID(viewType, "zoom", "F"));
-                float reach = 0.42f * 80f / Math.Max(zoomLevel, 0.1f);        // same length as the cone's sides
+                float reach = MapMemory.Radius;                                // the pentagram's ring: what gets revealed
                 float head = UnityEngine.Time.unscaledTime % Period / Period * reach;
                 float x = (sweep.x - minX) * scale, y = (sweep.z - minZ) * scale;
                 var arc = Method(type, "drawArc", "(FFFFFFZLandroid/graphics/Paint;)V");
@@ -171,10 +188,12 @@ namespace ThorCompanion
             foreach (var (wx, wz, kind) in marks)
             {
                 var (sprite, cells) = Sprite(kind);
+                if (sprite == null) continue;
                 // World units per art pixel: fodder gets fatter pixels so it is still easy to see.
                 // Art sizes (with outline): fodder 5, standard 7, heavy 9, supreme and skull 11 cells.
                 float cell = (kind == EnemySprites.Skull ? 0.8f : cells <= 5 ? 1.0f : cells <= 7 ? 0.75f : cells <= 9 ? 0.65f : 0.6f) * scale;
-                cell *= Settings.DotSize / Settings.MapZoom; // same size on screen at any zoom
+                if (kind >= MapMemory.Icon) cell = 0.45f * scale / Settings.MapZoom;
+                else cell *= Settings.DotSize / Settings.MapZoom; // same size on screen at any zoom
                 float x = (wx - minX) * scale, y = (wz - minZ) * scale, half = cells * Art / 2f;
                 JNI.CallMethod<int>(canvas, save);
                 JNI.CallVoidMethod(canvas, move, new JValue(x), new JValue(y));
