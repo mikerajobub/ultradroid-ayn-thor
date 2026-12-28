@@ -40,6 +40,8 @@ final class Fog {
     private static View ringed; // the map whose edge shading has been swapped for the circle
     private static RadialGradient edge, fade;
     private static float faded; // the radius the fog's fade was made for
+    private static View walkedFrom; // the map the last position was read from
+    private static float lastX, lastZ, slidX, slidY;
 
     // The app draws its range rings under the map, filled out to the whole screen (RadarStyle.cs), so their paint
     // is the ground the unexplored map shows. Its edge shading lies over the map and becomes the black circle.
@@ -56,13 +58,20 @@ final class Fog {
             vignette.setShader(edge);
         }
 
-        // Faces stay upright and slide with the ground as the player walks.
+        // Faces stay upright and slide with the ground as the player walks. Only the steps walked move them, each
+        // turned to the screen as it is taken, so turning on the spot leaves them where they are.
         float scale = Math.min(w, h) * number(map, "zoom") / 80f;
-        float x = -number(map, "dx") * scale, y = number(map, "dz") * scale;
+        float atX = number(map, "dx"), atZ = number(map, "dz");
+        float x = (walkedFrom == map ? lastX - atX : 0f) * scale, y = (walkedFrom == map ? atZ - lastZ : 0f) * scale;
+        walkedFrom = map;
+        lastX = atX;
+        lastZ = atZ;
         Field turning = map.getClass().getDeclaredField("rotateWithPlayer");
         turning.setAccessible(true);
         double turn = turning.getBoolean(map) ? Math.toRadians(-number(map, "dyaw")) : 0;
-        place((float) (x * Math.cos(turn) - y * Math.sin(turn)), (float) (x * Math.sin(turn) + y * Math.cos(turn)));
+        slidX = (slidX + (float) (x * Math.cos(turn) - y * Math.sin(turn))) % (SIZE * PIXEL);
+        slidY = (slidY + (float) (x * Math.sin(turn) + y * Math.cos(turn))) % (SIZE * PIXEL);
+        place(slidX, slidY);
         // The ground reaches as far as the app's widest ring, 40 units; the gray dies away into black inside that.
         float disc = 40f * scale;
         if (disc != faded) {
@@ -75,9 +84,8 @@ final class Fog {
     }
 
     static void place(float x, float y) {
-        float span = SIZE * PIXEL;
         matrix.setScale(PIXEL, PIXEL);
-        matrix.postTranslate(x % span, y % span);
+        matrix.postTranslate(x, y);
         shader.setLocalMatrix(matrix);
     }
 
@@ -105,14 +113,14 @@ final class Fog {
         for (int n = 0; n < ACROSS * DOWN; n++)
             face((n % ACROSS + (n / ACROSS % 2) * 0.5f + 0.3f * (random(n, 3) - 0.5f)) * across,
                  (n / ACROSS + 0.3f * (random(n, 4) - 0.5f)) * down,
-                 6.2f + 1.2f * random(n, 5), (random(n, 6) - 0.5f) * 0.8f, -1f, seconds + 7f * random(n, 2));
+                 6.2f + 1.2f * random(n, 5), -1f, seconds + 7f * random(n, 2));
         // and the ones coming up out of it
         for (int n = 0; n < 24; n++) {
             float period = 4f + 3f * random(n, 11), at = seconds / period + random(n, 12);
             int seed = n * 977 + (int) at;
             float t = (at - (int) at) / 0.88f; // the rest of the turn it stays under
             if (t < 1f) face(SIZE * random(seed, 13), SIZE * random(seed, 14), 6.5f + 1.5f * random(seed, 15),
-                             (random(seed, 16) - 0.5f) * 0.8f, t, seconds + seed);
+                             t, seconds + seed);
         }
         for (int i = 0; i < frame.length; i++) frame[i] = gray((frame[i] + 5) / 11 * 11); // a few flat shades
         tile.setPixels(frame, 0, SIZE, 0, 0, SIZE, SIZE);
@@ -120,7 +128,7 @@ final class Fog {
 
     // One soul. At a point of its life t (0 to 1) it swells out of the mass, moans, then folds over itself; with t
     // below 0 it is one of those that stay. phase sets its moaning and writhing apart from the others'.
-    private static void face(float cx, float cy, float half, float tilt, float t, float phase) {
+    private static void face(float cx, float cy, float half, float t, float phase) {
         boolean stays = t < 0f;
         float rise = stays ? 1f : Math.min(t / 0.22f, 1f), fold = stays ? 0f : Math.max((t - 0.76f) / 0.24f, 0f);
         rise = rise * rise * (3f - 2f * rise);
@@ -128,11 +136,10 @@ final class Fog {
         float wide = half * (0.5f + 0.5f * rise), tall = wide * 1.3f;
         float strength = Math.min(rise * 1.4f, 1f) * (1f - fold * fold * fold);
         float crease = -1f + 2f * fold; // everything above this line has been folded down over the rest
-        float cos = (float) Math.cos(tilt), sin = (float) Math.sin(tilt);
         int reach = (int) (tall * 1.15f) + 1, left = Math.round(cx), top = Math.round(cy);
         for (int dy = -reach; dy <= reach; dy++)
             for (int dx = -reach; dx <= reach; dx++) {
-                float a = (dx * cos + dy * sin) / wide, b = (dy * cos - dx * sin) / tall;
+                float a = dx / wide, b = dy / tall;
                 a += 0.08f * (float) Math.sin(b * 4f + phase * 3f); // it writhes
                 float r = a * a + b * b;
                 int at = ((top + dy) & (SIZE - 1)) * SIZE + ((left + dx) & (SIZE - 1));
